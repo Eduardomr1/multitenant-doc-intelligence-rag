@@ -97,9 +97,8 @@ public sealed class RagService : IRagService
     {
         EnsureTenantResolved();
 
-        return await _db.Documents
+        var items = await _db.Documents
             .AsNoTracking()
-            .OrderByDescending(d => d.CreatedAt)
             .Select(d => new DocumentSummaryDto(
                 d.Id,
                 d.Title,
@@ -108,6 +107,8 @@ public sealed class RagService : IRagService
                 d.ChunkCount,
                 d.CreatedAt))
             .ToListAsync(cancellationToken);
+
+        return items.OrderByDescending(d => d.CreatedAt).ToList();
     }
 
     public async Task<bool> DeleteDocumentAsync(Guid documentId, CancellationToken cancellationToken = default)
