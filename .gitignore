@@ -1,0 +1,24 @@
+## .NET
+bin/
+obj/
+*.user
+*.suo
+*.cache
+.vs/
+TestResults/
+
+## Node / Frontend
+node_modules/
+dist/
+coverage/
+.vite/
+
+## Environment / Secrets
+.env
+.env.local
+appsettings.Development.json
+
+## OS / Logs
+.DS_Store
+Thumbs.db
+*.log
