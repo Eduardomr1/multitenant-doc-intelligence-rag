@@ -1,0 +1,70 @@
+using DocIntel.Application.Abstractions;
+using DocIntel.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace DocIntel.Infrastructure.Persistence;
+
+public sealed class DocIntelDbContext : DbContext
+{
+    private readonly ITenantContext _tenantContext;
+
+    public DocIntelDbContext(
+        DbContextOptions<DocIntelDbContext> options,
+        ITenantContext tenantContext) : base(options)
+    {
+        _tenantContext = tenantContext;
+    }
+
+    public DbSet<Tenant> Tenants => Set<Tenant>();
+    public DbSet<Document> Documents => Set<Document>();
+    public DbSet<DocumentChunk> DocumentChunks => Set<DocumentChunk>();
+    public DbSet<QueryLog> QueryLogs => Set<QueryLog>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<Tenant>(entity =>
+        {
+            entity.ToTable("Tenants");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Slug).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            entity.HasIndex(x => x.Slug).IsUnique();
+        });
+
+        modelBuilder.Entity<Document>(entity =>
+        {
+            entity.ToTable("Documents");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Title).HasMaxLength(300).IsRequired();
+            entity.Property(x => x.ContentType).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.RawContent).IsRequired();
+            entity.HasOne(x => x.Tenant)
+                .WithMany(t => t.Documents)
+                .HasForeignKey(x => x.TenantId);
+            entity.HasQueryFilter(x => _tenantContext.IsResolved && x.TenantId == _tenantContext.TenantId);
+        });
+
+        modelBuilder.Entity<DocumentChunk>(entity =>
+        {
+            entity.ToTable("DocumentChunks");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Content).IsRequired();
+            entity.Property(x => x.EmbeddingJson).IsRequired();
+            entity.HasOne(x => x.Document)
+                .WithMany(d => d.Chunks)
+                .HasForeignKey(x => x.DocumentId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasQueryFilter(x => _tenantContext.IsResolved && x.TenantId == _tenantContext.TenantId);
+        });
+
+        modelBuilder.Entity<QueryLog>(entity =>
+        {
+            entity.ToTable("QueryLogs");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.QueryText).HasMaxLength(2000).IsRequired();
+            entity.HasQueryFilter(x => _tenantContext.IsResolved && x.TenantId == _tenantContext.TenantId);
+        });
+    }
+}
