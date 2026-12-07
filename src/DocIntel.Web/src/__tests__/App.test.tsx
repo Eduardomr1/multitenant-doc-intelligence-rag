@@ -1,0 +1,135 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import App from '../App';
+import { ApiError, docIntelApi } from '../services/docIntelApi';
+
+vi.mock('../services/docIntelApi', async () => {
+  const actual = await vi.importActual<typeof import('../services/docIntelApi')>('../services/docIntelApi');
+  return {
+    ...actual,
+    docIntelApi: {
+      listDocuments: vi.fn(),
+      ingestDocument: vi.fn(),
+      deleteDocument: vi.fn(),
+      query: vi.fn(),
+      getUsage: vi.fn(),
+    },
+  };
+});
+
+const mockedApi = vi.mocked(docIntelApi);
+
+describe('DocIntel Web App', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedApi.listDocuments.mockResolvedValue([
+      {
+        id: 'doc-1',
+        title: 'Security Runbook',
+        contentType: 'text/markdown',
+        tokenCount: 120,
+        chunkCount: 2,
+        createdAt: '2026-12-06T00:00:00Z',
+      },
+    ]);
+    mockedApi.getUsage.mockResolvedValue({
+      tenantSlug: 'tenant-alpha',
+      tenantName: 'Alpha Engineering Labs',
+      monthlyTokenQuota: 50000,
+      monthlyTokensUsed: 120,
+      remainingTokens: 49880,
+      utilizationPercent: 0.24,
+      quotaResetAt: '2027-01-01T00:00:00Z',
+      documentCount: 1,
+      totalQueries: 0,
+      avgQueryLatencyMs: 0,
+    });
+  });
+
+  it('loads tenant usage and documents on initial render', async () => {
+    render(<App />);
+
+    expect(await screen.findByText('Alpha Engineering Labs')).toBeInTheDocument();
+    expect(screen.getByText('Security Runbook')).toBeInTheDocument();
+    expect(mockedApi.listDocuments).toHaveBeenCalledWith('tenant-alpha');
+  });
+
+  it('switches tenant via X-Tenant-Id selector', async () => {
+    render(<App />);
+    await screen.findByText('Alpha Engineering Labs');
+
+    mockedApi.getUsage.mockResolvedValueOnce({
+      tenantSlug: 'tenant-beta',
+      tenantName: 'Beta Financial Systems',
+      monthlyTokenQuota: 25000,
+      monthlyTokensUsed: 0,
+      remainingTokens: 25000,
+      utilizationPercent: 0,
+      quotaResetAt: '2027-01-01T00:00:00Z',
+      documentCount: 0,
+      totalQueries: 0,
+      avgQueryLatencyMs: 0,
+    });
+    mockedApi.listDocuments.mockResolvedValueOnce([]);
+
+    fireEvent.change(screen.getByLabelText(/Active Tenant/i), {
+      target: { value: 'tenant-beta' },
+    });
+
+    expect(await screen.findByText('Beta Financial Systems')).toBeInTheDocument();
+    expect(mockedApi.listDocuments).toHaveBeenCalledWith('tenant-beta');
+  });
+
+  it('executes hybrid RAG query and opens clickable citation inspector', async () => {
+    mockedApi.query.mockResolvedValueOnce({
+      answer: 'Based on 1 retrieved source(s): [1] Zero-trust requires mTLS.',
+      tokensConsumed: 24,
+      latencyMs: 8.4,
+      embeddingProvider: 'local-deterministic-hash-v1',
+      citations: [
+        {
+          documentId: 'doc-1',
+          title: 'Security Runbook',
+          pageNumber: 2,
+          chunkIndex: 1,
+          snippet: 'Zero-trust requires mTLS across all internal microservices.',
+          score: 0.032787,
+          vectorScore: 0.812,
+          bm25Score: 3.45,
+        },
+      ],
+    });
+
+    render(<App />);
+    await screen.findByText('Alpha Engineering Labs');
+
+    fireEvent.change(screen.getByLabelText('Search query'), {
+      target: { value: 'What does zero-trust require?' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Run Query' }));
+
+    const citationCard = await screen.findByRole('button', { name: /\[1\] Security Runbook/i });
+    fireEvent.click(citationCard);
+
+    expect(await screen.findByRole('region', { name: 'Selected Citation Inspector' })).toHaveTextContent(
+      'Page 2, Chunk #1',
+    );
+  });
+
+  it('displays 429 quota exceeded alert when ingestion hits limit', async () => {
+    mockedApi.ingestDocument.mockRejectedValueOnce(
+      new ApiError(429, 'Monthly token quota exceeded', 'Tenant tenant-alpha exceeded monthly token quota.'),
+    );
+
+    render(<App />);
+    await screen.findByText('Alpha Engineering Labs');
+
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Large Spec' } });
+    fireEvent.change(screen.getByLabelText('Content'), { target: { value: 'Body content...' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ingest & Index' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Quota Exceeded (429)');
+    });
+  });
+});

@@ -1,0 +1,106 @@
+import React, { useState } from 'react';
+import type { Citation, QueryResponse } from '../types/api';
+
+interface QueryConsoleProps {
+  searching: boolean;
+  result: QueryResponse | null;
+  onQuery: (payload: { query: string; topK: number }) => Promise<void>;
+}
+
+export const QueryConsole: React.FC<QueryConsoleProps> = ({
+  searching,
+  result,
+  onQuery,
+}) => {
+  const [queryText, setQueryText] = useState('');
+  const [topK, setTopK] = useState(5);
+  const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null);
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!queryText.trim()) return;
+    setSelectedCitation(null);
+    await onQuery({ query: queryText.trim(), topK });
+  };
+
+  return (
+    <section className="card" aria-label="Hybrid RAG Query Console">
+      <h2>Hybrid RAG Query Console (BM25 + Vector RRF)</h2>
+      <form onSubmit={handleSearch} className="query-form">
+        <input
+          aria-label="Search query"
+          type="text"
+          placeholder="Ask a question across the active tenant's documents..."
+          value={queryText}
+          onChange={(e) => setQueryText(e.target.value)}
+          required
+        />
+        <select
+          aria-label="Top K results"
+          value={topK}
+          onChange={(e) => setTopK(Number(e.target.value))}
+        >
+          <option value={3}>Top 3</option>
+          <option value={5}>Top 5</option>
+          <option value={10}>Top 10</option>
+        </select>
+        <button type="submit" className="btn-primary" disabled={searching}>
+          {searching ? 'Searching...' : 'Run Query'}
+        </button>
+      </form>
+
+      {result && (
+        <div className="query-result">
+          <div className="answer-box">
+            <div className="answer-meta">
+              <span className="badge">{result.embeddingProvider}</span>
+              <span className="meta">
+                {result.latencyMs.toFixed(1)} ms · {result.tokensConsumed} tokens
+              </span>
+            </div>
+            <p className="answer-text">{result.answer}</p>
+          </div>
+
+          <h3>Verifiable Citations ({result.citations.length})</h3>
+          <div className="citations-grid">
+            {result.citations.map((c, idx) => {
+              const isSelected =
+                selectedCitation?.documentId === c.documentId &&
+                selectedCitation?.chunkIndex === c.chunkIndex;
+
+              return (
+                <button
+                  type="button"
+                  key={`${c.documentId}-${c.chunkIndex}`}
+                  className={`citation-card ${isSelected ? 'selected' : ''}`}
+                  onClick={() => setSelectedCitation(c)}
+                >
+                  <div className="citation-header">
+                    <span className="citation-rank">[{idx + 1}] {c.title}</span>
+                    <span className="badge">p.{c.pageNumber}</span>
+                  </div>
+                  <p className="citation-snippet">{c.snippet}</p>
+                  <div className="citation-scores">
+                    <span>RRF: {c.score.toFixed(4)}</span>
+                    <span>Vec: {c.vectorScore.toFixed(3)}</span>
+                    <span>BM25: {c.bm25Score.toFixed(3)}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedCitation && (
+            <div className="citation-inspector" role="region" aria-label="Selected Citation Inspector">
+              <h4>
+                Citation Detail — {selectedCitation.title} (Page {selectedCitation.pageNumber}, Chunk #{selectedCitation.chunkIndex})
+              </h4>
+              <p>{selectedCitation.snippet}</p>
+              <span className="meta">Document ID: {selectedCitation.documentId}</span>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+};
