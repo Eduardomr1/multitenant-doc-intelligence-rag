@@ -16,6 +16,7 @@ public sealed class DocIntelDbContext : DbContext
     }
 
     public DbSet<Tenant> Tenants => Set<Tenant>();
+    public DbSet<TenantApiKey> TenantApiKeys => Set<TenantApiKey>();
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<DocumentChunk> DocumentChunks => Set<DocumentChunk>();
     public DbSet<QueryLog> QueryLogs => Set<QueryLog>();
@@ -31,6 +32,22 @@ public sealed class DocIntelDbContext : DbContext
             entity.Property(x => x.Slug).HasMaxLength(64).IsRequired();
             entity.Property(x => x.Name).HasMaxLength(200).IsRequired();
             entity.HasIndex(x => x.Slug).IsUnique();
+        });
+
+        modelBuilder.Entity<TenantApiKey>(entity =>
+        {
+            entity.ToTable("TenantApiKeys");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.KeyPrefix).HasMaxLength(16).IsRequired();
+            entity.Property(x => x.KeyHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Label).HasMaxLength(120).IsRequired();
+            entity.Property(x => x.Scopes).HasMaxLength(400).IsRequired();
+            entity.HasIndex(x => x.KeyHash).IsUnique();
+            entity.HasOne(x => x.Tenant)
+                .WithMany(t => t.ApiKeys)
+                .HasForeignKey(x => x.TenantId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasQueryFilter(x => _tenantContext.IsResolved && x.TenantId == _tenantContext.TenantId);
         });
 
         modelBuilder.Entity<Document>(entity =>
