@@ -6,8 +6,19 @@ import { TenantSelector } from './components/TenantSelector';
 import { ApiError, docIntelApi } from './services/docIntelApi';
 import type { DocumentSummary, QueryResponse, TenantUsage } from './types/api';
 
+function formatApiError(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) {
+    if (err.status === 401) return `Authentication Failed (401): ${err.detail}`;
+    if (err.status === 403) return `Access Denied (403): ${err.detail}`;
+    if (err.status === 429) return `Quota Exceeded (429): ${err.detail}`;
+    return err.detail || err.message;
+  }
+  return err instanceof Error ? err.message : fallback;
+}
+
 export const App: React.FC = () => {
   const [tenantId, setTenantId] = useState<string>('tenant-alpha');
+  const [apiKey, setApiKey] = useState<string>('');
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [usage, setUsage] = useState<TenantUsage | null>(null);
   const [queryResult, setQueryResult] = useState<QueryResponse | null>(null);
@@ -16,18 +27,25 @@ export const App: React.FC = () => {
   const [searching, setSearching] = useState<boolean>(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
-  const refreshTenantState = useCallback(async (slug: string) => {
+  const refreshTenantState = useCallback(async (slug: string, key: string) => {
     setLoading(true);
     setErrorBanner(null);
+    const activeKey = key.trim() || undefined;
     try {
-      const [docs, tenantUsage] = await Promise.all([
-        docIntelApi.listDocuments(slug),
-        docIntelApi.getUsage(slug),
-      ]);
+      const docs = await docIntelApi.listDocuments(slug, activeKey);
       setDocuments(docs);
-      setUsage(tenantUsage);
+      try {
+        const tenantUsage = await docIntelApi.getUsage(slug, activeKey);
+        setUsage(tenantUsage);
+      } catch (usageErr) {
+        if (usageErr instanceof ApiError && usageErr.status === 403) {
+          setUsage(null);
+        } else {
+          throw usageErr;
+        }
+      }
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Failed to load tenant workspace.');
+      setErrorBanner(formatApiError(err, 'Failed to load tenant workspace.'));
     } finally {
       setLoading(false);
     }
@@ -35,21 +53,18 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     setQueryResult(null);
-    void refreshTenantState(tenantId);
-  }, [tenantId, refreshTenantState]);
+    void refreshTenantState(tenantId, apiKey);
+  }, [tenantId, apiKey, refreshTenantState]);
 
   const handleIngest = async (payload: { title: string; content: string; contentType: string }) => {
     setSubmitting(true);
     setErrorBanner(null);
+    const activeKey = apiKey.trim() || undefined;
     try {
-      await docIntelApi.ingestDocument(tenantId, payload);
-      await refreshTenantState(tenantId);
+      await docIntelApi.ingestDocument(tenantId, payload, activeKey);
+      await refreshTenantState(tenantId, apiKey);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 429) {
-        setErrorBanner(`Quota Exceeded (429): ${err.detail}`);
-      } else {
-        setErrorBanner(err instanceof Error ? err.message : 'Ingestion failed.');
-      }
+      setErrorBanner(formatApiError(err, 'Ingestion failed.'));
     } finally {
       setSubmitting(false);
     }
@@ -57,28 +72,30 @@ export const App: React.FC = () => {
 
   const handleDelete = async (documentId: string) => {
     setErrorBanner(null);
+    const activeKey = apiKey.trim() || undefined;
     try {
-      await docIntelApi.deleteDocument(tenantId, documentId);
-      await refreshTenantState(tenantId);
+      await docIntelApi.deleteDocument(tenantId, documentId, activeKey);
+      await refreshTenantState(tenantId, apiKey);
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Delete failed.');
+      setErrorBanner(formatApiError(err, 'Delete failed.'));
     }
   };
 
   const handleQuery = async (payload: { query: string; topK: number }) => {
     setSearching(true);
     setErrorBanner(null);
+    const activeKey = apiKey.trim() || undefined;
     try {
-      const res = await docIntelApi.query(tenantId, payload);
+      const res = await docIntelApi.query(tenantId, payload, activeKey);
       setQueryResult(res);
-      const updatedUsage = await docIntelApi.getUsage(tenantId);
-      setUsage(updatedUsage);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 429) {
-        setErrorBanner(`Quota Exceeded (429): ${err.detail}`);
-      } else {
-        setErrorBanner(err instanceof Error ? err.message : 'Query failed.');
+      try {
+        const updatedUsage = await docIntelApi.getUsage(tenantId, activeKey);
+        setUsage(updatedUsage);
+      } catch {
+        // Optional when key lacks admin:usage scope
       }
+    } catch (err) {
+      setErrorBanner(formatApiError(err, 'Query failed.'));
     } finally {
       setSearching(false);
     }
@@ -91,7 +108,12 @@ export const App: React.FC = () => {
           <h1>DocIntel</h1>
           <p className="subtitle">Multi-Tenant Document Intelligence &amp; Hybrid RAG Platform</p>
         </div>
-        <TenantSelector tenantId={tenantId} onChange={setTenantId} />
+        <TenantSelector
+          tenantId={tenantId}
+          apiKey={apiKey}
+          onChange={setTenantId}
+          onApiKeyChange={setApiKey}
+        />
       </header>
 
       {errorBanner && (

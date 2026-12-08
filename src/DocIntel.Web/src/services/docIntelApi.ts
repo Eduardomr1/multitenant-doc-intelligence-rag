@@ -22,9 +22,16 @@ async function requestJson<T>(
   path: string,
   tenantId: string,
   init: RequestInit = {},
+  apiKey?: string,
 ): Promise<T> {
   const headers = new Headers(init.headers);
-  headers.set('X-Tenant-Id', tenantId);
+  const trimmedKey = apiKey?.trim();
+  if (trimmedKey) {
+    headers.set('X-Api-Key', trimmedKey);
+  } else {
+    headers.set('X-Tenant-Id', tenantId);
+  }
+
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -55,37 +62,54 @@ async function requestJson<T>(
 }
 
 export const docIntelApi = {
-  listDocuments(tenantId: string): Promise<DocumentSummary[]> {
-    return requestJson<DocumentSummary[]>('/api/v1/documents', tenantId);
+  listDocuments(tenantId: string, apiKey?: string): Promise<DocumentSummary[]> {
+    return requestJson<DocumentSummary[]>('/api/v1/documents', tenantId, {}, apiKey);
   },
 
   ingestDocument(
     tenantId: string,
     payload: { title: string; content: string; contentType: string },
+    apiKey?: string,
   ): Promise<DocumentSummary> {
-    return requestJson<DocumentSummary>('/api/v1/documents', tenantId, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return requestJson<DocumentSummary>(
+      '/api/v1/documents',
+      tenantId,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      apiKey,
+    );
   },
 
-  deleteDocument(tenantId: string, documentId: string): Promise<void> {
-    return requestJson<void>(`/api/v1/documents/${documentId}`, tenantId, {
-      method: 'DELETE',
-    });
+  deleteDocument(tenantId: string, documentId: string, apiKey?: string): Promise<void> {
+    return requestJson<void>(
+      `/api/v1/documents/${documentId}`,
+      tenantId,
+      {
+        method: 'DELETE',
+      },
+      apiKey,
+    );
   },
 
   query(
     tenantId: string,
     payload: { query: string; topK: number },
+    apiKey?: string,
   ): Promise<QueryResponse> {
-    return requestJson<QueryResponse>('/api/v1/query', tenantId, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return requestJson<QueryResponse>(
+      '/api/v1/query',
+      tenantId,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      apiKey,
+    );
   },
 
-  getUsage(tenantId: string): Promise<TenantUsage> {
-    return requestJson<TenantUsage>('/api/v1/tenants/usage', tenantId);
+  getUsage(tenantId: string, apiKey?: string): Promise<TenantUsage> {
+    return requestJson<TenantUsage>('/api/v1/tenants/usage', tenantId, {}, apiKey);
   },
 };

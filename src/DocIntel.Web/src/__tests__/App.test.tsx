@@ -51,7 +51,7 @@ describe('DocIntel Web App', () => {
 
     expect(await screen.findByText('Alpha Engineering Labs')).toBeInTheDocument();
     expect(screen.getByText('Security Runbook')).toBeInTheDocument();
-    expect(mockedApi.listDocuments).toHaveBeenCalledWith('tenant-alpha');
+    expect(mockedApi.listDocuments).toHaveBeenCalledWith('tenant-alpha', undefined);
   });
 
   it('switches tenant via X-Tenant-Id selector', async () => {
@@ -77,7 +77,7 @@ describe('DocIntel Web App', () => {
     });
 
     expect(await screen.findByText('Beta Financial Systems')).toBeInTheDocument();
-    expect(mockedApi.listDocuments).toHaveBeenCalledWith('tenant-beta');
+    expect(mockedApi.listDocuments).toHaveBeenCalledWith('tenant-beta', undefined);
   });
 
   it('executes hybrid RAG query and opens clickable citation inspector', async () => {
@@ -130,6 +130,31 @@ describe('DocIntel Web App', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent('Quota Exceeded (429)');
+    });
+  });
+
+  it('passes X-Api-Key when provided and surfaces 403 scope errors', async () => {
+    mockedApi.ingestDocument.mockRejectedValueOnce(
+      new ApiError(403, 'Insufficient API key scope', "This endpoint requires scope 'documents:write'."),
+    );
+
+    render(<App />);
+    await screen.findByText('Alpha Engineering Labs');
+
+    fireEvent.change(screen.getByLabelText(/API Key/i), {
+      target: { value: 'di_alpha_read_dev_key_2026' },
+    });
+
+    await waitFor(() => {
+      expect(mockedApi.listDocuments).toHaveBeenCalledWith('tenant-alpha', 'di_alpha_read_dev_key_2026');
+    });
+
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Blocked Doc' } });
+    fireEvent.change(screen.getByLabelText('Content'), { target: { value: 'Readonly key attempt' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ingest & Index' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Access Denied (403)');
     });
   });
 });
