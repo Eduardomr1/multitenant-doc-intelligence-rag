@@ -11,4 +11,5 @@ public sealed class Tenant
     public DateTimeOffset CreatedAt { get; set; }
 
     public ICollection<Document> Documents { get; set; } = new List<Document>();
+    public ICollection<TenantApiKey> ApiKeys { get; set; } = new List<TenantApiKey>();
 }

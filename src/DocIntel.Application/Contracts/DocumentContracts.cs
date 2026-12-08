@@ -46,3 +46,9 @@ public sealed record TenantUsageDto(
     int DocumentCount,
     int TotalQueries,
     double AvgQueryLatencyMs);
+
+public sealed record WhoAmIDto(
+    string TenantSlug,
+    string AuthMode,
+    string? ApiKeyPrefix,
+    IReadOnlyList<string> Scopes);
