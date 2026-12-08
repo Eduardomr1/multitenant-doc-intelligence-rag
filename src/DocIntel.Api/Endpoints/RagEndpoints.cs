@@ -1,5 +1,7 @@
+using DocIntel.Api.Security;
 using DocIntel.Application.Abstractions;
 using DocIntel.Application.Contracts;
+using DocIntel.Domain.Security;
 using FluentValidation;
 
 namespace DocIntel.Api.Endpoints;
@@ -21,9 +23,12 @@ public static class RagEndpoints
             var created = await ragService.IngestDocumentAsync(request, ct);
             return Results.Created($"/api/v1/documents/{created.Id}", created);
         })
+        .RequireScope(TenantScopes.DocumentsWrite)
         .WithName("IngestDocument")
         .Produces<DocumentSummaryDto>(StatusCodes.Status201Created)
         .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status403Forbidden)
         .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
         group.MapGet("/documents", async (
@@ -33,8 +38,11 @@ public static class RagEndpoints
             var docs = await ragService.ListDocumentsAsync(ct);
             return Results.Ok(docs);
         })
+        .RequireScope(TenantScopes.DocumentsRead)
         .WithName("ListDocuments")
-        .Produces<IReadOnlyList<DocumentSummaryDto>>(StatusCodes.Status200OK);
+        .Produces<IReadOnlyList<DocumentSummaryDto>>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status403Forbidden);
 
         group.MapDelete("/documents/{id:guid}", async (
             Guid id,
@@ -44,9 +52,12 @@ public static class RagEndpoints
             var deleted = await ragService.DeleteDocumentAsync(id, ct);
             return deleted ? Results.NoContent() : Results.NotFound();
         })
+        .RequireScope(TenantScopes.DocumentsWrite)
         .WithName("DeleteDocument")
         .Produces(StatusCodes.Status204NoContent)
-        .Produces(StatusCodes.Status404NotFound);
+        .Produces(StatusCodes.Status404NotFound)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status403Forbidden);
 
         group.MapPost("/query", async (
             QueryRequest request,
@@ -58,9 +69,12 @@ public static class RagEndpoints
             var response = await ragService.QueryAsync(request, ct);
             return Results.Ok(response);
         })
+        .RequireScope(TenantScopes.QueryRun)
         .WithName("QueryDocuments")
         .Produces<QueryResponse>(StatusCodes.Status200OK)
         .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status403Forbidden)
         .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
         group.MapGet("/tenants/usage", async (
@@ -70,8 +84,24 @@ public static class RagEndpoints
             var usage = await ragService.GetTenantUsageAsync(ct);
             return Results.Ok(usage);
         })
+        .RequireScope(TenantScopes.AdminUsage)
         .WithName("GetTenantUsage")
-        .Produces<TenantUsageDto>(StatusCodes.Status200OK);
+        .Produces<TenantUsageDto>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status403Forbidden);
+
+        group.MapGet("/auth/whoami", (ITenantContext tenantContext) =>
+        {
+            var payload = new WhoAmIDto(
+                tenantContext.TenantSlug,
+                tenantContext.AuthMode,
+                tenantContext.ApiKeyPrefix,
+                tenantContext.Scopes.OrderBy(s => s, StringComparer.Ordinal).ToList());
+            return Results.Ok(payload);
+        })
+        .WithName("WhoAmI")
+        .Produces<WhoAmIDto>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status401Unauthorized);
 
         return group;
     }

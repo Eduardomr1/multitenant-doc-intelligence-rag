@@ -1,12 +1,21 @@
 using DocIntel.Api.Endpoints;
 using DocIntel.Api.Middleware;
+using DocIntel.Api.Security;
 using DocIntel.Application.Validators;
 using DocIntel.Infrastructure;
 using DocIntel.Infrastructure.Telemetry;
 using FluentValidation;
+using Microsoft.OpenApi.Models;
 using OpenTelemetry.Metrics;
 
 var builder = WebApplication.CreateBuilder(args);
+
+var authSection = builder.Configuration.GetSection(TenantAuthOptions.SectionName);
+var tenantAuthOptions = new TenantAuthOptions
+{
+    AllowHeaderTenantFallback = !bool.TryParse(authSection["AllowHeaderTenantFallback"], out var fallback) || fallback
+};
+builder.Services.AddSingleton(tenantAuthOptions);
 
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
@@ -20,7 +29,26 @@ builder.Services.AddSwaggerGen(options =>
     {
         Title = "DocIntel Multi-Tenant RAG API",
         Version = "v1",
-        Description = "Multi-tenant document intelligence platform with hybrid BM25 + vector RRF retrieval."
+        Description = "Multi-tenant document intelligence platform with API key RBAC and hybrid BM25 + vector RRF retrieval."
+    });
+
+    options.AddSecurityDefinition("ApiKey", new OpenApiSecurityScheme
+    {
+        Description = "Tenant API Key via X-Api-Key header (e.g. di_alpha_full_dev_key_2026)",
+        In = ParameterLocation.Header,
+        Name = TenantResolutionMiddleware.ApiKeyHeaderName,
+        Type = SecuritySchemeType.ApiKey
+    });
+
+    options.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        {
+            new OpenApiSecurityScheme
+            {
+                Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "ApiKey" }
+            },
+            Array.Empty<string>()
+        }
     });
 });
 
