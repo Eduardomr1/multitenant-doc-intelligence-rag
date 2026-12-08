@@ -48,29 +48,30 @@ flowchart LR
 
 ## Key Engineering Highlights
 
-- **Strict Multi-Tenant Isolation:** Every request to `/api/*` resolves `X-Tenant-Id` into a scoped `ITenantContext`. `DocIntelDbContext` enforces EF Core Global Query Filters (`HasQueryFilter(e => _tenantContext.IsResolved && e.TenantId == _tenantContext.TenantId)`) across `Documents`, `DocumentChunks`, and `QueryLogs` to prevent cross-tenant data leakage.
+- **Strict Multi-Tenant Isolation & Scoped API Keys:** Every `/api/*` request authenticates via `X-Api-Key` (or `Authorization: Bearer <key>`, verified with constant-time SHA-256 comparison against `dbo.TenantApiKeys` with scopes `documents:read`, `documents:write`, `query:run`, `admin:usage`) or optional development fallback via `X-Tenant-Id` (`Authentication:AllowHeaderTenantFallback`). Anti-spoofing checks reject mismatched headers with `403 Forbidden`, and `DocIntelDbContext` enforces EF Core Global Query Filters across `Documents`, `DocumentChunks`, `QueryLogs`, and `TenantApiKeys`.
 - **Monthly Token Quotas & RFC 7807 ProblemDetails:** Both ingestion and query paths validate remaining monthly tokens per tenant, returning HTTP `429 Too Many Requests` with structured `ProblemDetails` extensions (`tenantSlug`, `monthlyLimit`, `currentUsage`, `requestedTokens`) and `Retry-After` headers.
 - **Pluggable Embedding Providers (`IEmbeddingProvider`):**
   - `DeterministicEmbeddingProvider` (default): 256-dimensional L2-normalized feature-hashing + character trigram embeddings — 100% deterministic and functional locally and in CI with **zero external API keys**.
   - `HttpEmbeddingProvider`: Drop-in HTTP adapter for external OpenAI/Gemini embedding endpoints via `Embeddings:Provider`, `Embeddings:Endpoint`, and `Embeddings:ApiKey`.
 - **Hybrid Retrieval (RRF):** Combines dense cosine similarity and Okapi BM25 ($k_1 = 1.5, b = 0.75$) using Reciprocal Rank Fusion ($k = 60$), returning ranked citations with `documentId`, `title`, `pageNumber`, `snippet`, `score`, `vectorScore`, and `bm25Score`.
-- **Observability:** OpenTelemetry metrics exposed at `/metrics` in Prometheus format (`docintel.documents.ingested`, `docintel.tokens.consumed`, `docintel.quota.rejections`, `docintel.query.latency_ms`).
+- **Observability:** OpenTelemetry metrics exposed at `/metrics` in Prometheus format (`docintel.documents.ingested`, `docintel.tokens.consumed`, `docintel.quota.rejections`, `docintel.auth.failures`, `docintel.query.latency_ms`).
 
 ---
 
 ## REST API Endpoints (`/api/v1`)
 
-All `/api/v1/*` endpoints require the `X-Tenant-Id` header (seeded tenants: `tenant-alpha`, `tenant-beta`, `tenant-gamma`).
+All `/api/v1/*` endpoints accept `X-Api-Key` / `Authorization: Bearer <key>` (or `X-Tenant-Id` when `Authentication:AllowHeaderTenantFallback=true`). Seeded dev keys: `di_alpha_full_dev_key_2026`, `di_alpha_read_dev_key_2026` (read-only), `di_beta_full_dev_key_2026`, `di_gamma_full_dev_key_2026`.
 
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `POST` | `/api/v1/documents` | Ingest `text/plain`, `text/markdown`, or `application/json`, chunk, embed, and index |
-| `GET` | `/api/v1/documents` | List documents scoped to the active tenant |
-| `DELETE` | `/api/v1/documents/{id}` | Delete a tenant-owned document and cascade-remove its chunks |
-| `POST` | `/api/v1/query` | Execute hybrid BM25 + vector RRF search and return synthesized answer + citations |
-| `GET` | `/api/v1/tenants/usage` | Retrieve tenant quota, token consumption, document count, and average query latency |
-| `GET` | `/health` | Health check endpoint |
-| `GET` | `/metrics` | Prometheus metrics scraping endpoint |
+| Method | Endpoint | Required Scope | Description |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/documents` | `documents:write` | Ingest `text/plain`, `text/markdown`, or `application/json`, chunk, embed, and index |
+| `GET` | `/api/v1/documents` | `documents:read` | List documents scoped to the active tenant |
+| `DELETE` | `/api/v1/documents/{id}` | `documents:write` | Delete a tenant-owned document and cascade-remove its chunks |
+| `POST` | `/api/v1/query` | `query:run` | Execute hybrid BM25 + vector RRF search and return synthesized answer + citations |
+| `GET` | `/api/v1/tenants/usage` | `admin:usage` | Retrieve tenant quota, token consumption, document count, and average query latency |
+| `GET` | `/api/v1/auth/whoami` | *(authenticated)* | Inspect active tenant slug, auth mode (`api-key` / `header-fallback`), key prefix, and scopes |
+| `GET` | `/health` | — | Health check endpoint |
+| `GET` | `/metrics` | — | Prometheus metrics scraping endpoint |
 
 ---
 
@@ -84,6 +85,7 @@ Run the idempotent scripts in `database/` against `(localdb)\MSSQLLocalDB`:
 sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\01_schema.sql -I -b
 sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\02_indexes_and_views.sql -I -b
 sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\03_seed_data.sql -I -b
+sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\04_security_and_audit.sql -I -b
 ```
 
 ### 2. Backend (.NET 9)
