@@ -50,6 +50,7 @@ public static class DependencyInjection
             services.AddSingleton<IEmbeddingProvider, DeterministicEmbeddingProvider>();
         }
 
+        services.AddScoped<IAuditLogger, AuditLogger>();
         services.AddScoped<IRagService, RagService>();
         return services;
     }

@@ -26,6 +26,14 @@ public sealed class ScopeEndpointFilter : IEndpointFilter
         var metrics = context.HttpContext.RequestServices.GetRequiredService<DocIntelMetrics>();
         metrics.RecordAuthFailure("insufficient_scope");
 
+        var auditLogger = context.HttpContext.RequestServices.GetRequiredService<IAuditLogger>();
+        await auditLogger.RecordAsync(
+            "auth.scope_denied",
+            "Denied",
+            context.HttpContext.Request.Path.Value,
+            new { requiredScope = _requiredScope },
+            context.HttpContext.RequestAborted);
+
         var problem = new ProblemDetails
         {
             Status = StatusCodes.Status403Forbidden,

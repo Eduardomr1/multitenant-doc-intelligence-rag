@@ -90,6 +90,22 @@ public static class RagEndpoints
         .ProducesProblem(StatusCodes.Status401Unauthorized)
         .ProducesProblem(StatusCodes.Status403Forbidden);
 
+        group.MapGet("/audit", async (
+            int? page,
+            int? pageSize,
+            string? action,
+            IAuditLogger auditLogger,
+            CancellationToken ct) =>
+        {
+            var result = await auditLogger.QueryAsync(page ?? 1, pageSize ?? 20, action, ct);
+            return Results.Ok(result);
+        })
+        .RequireScope(TenantScopes.AdminUsage)
+        .WithName("GetAuditEvents")
+        .Produces<PagedAuditResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status403Forbidden);
+
         group.MapGet("/auth/whoami", (ITenantContext tenantContext) =>
         {
             var payload = new WhoAmIDto(

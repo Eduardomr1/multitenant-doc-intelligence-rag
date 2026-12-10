@@ -19,19 +19,22 @@ public sealed class RagService : IRagService
     private readonly ISemanticChunker _chunker;
     private readonly IEmbeddingProvider _embeddingProvider;
     private readonly DocIntelMetrics _metrics;
+    private readonly IAuditLogger _auditLogger;
 
     public RagService(
         DocIntelDbContext db,
         ITenantContext tenantContext,
         ISemanticChunker chunker,
         IEmbeddingProvider embeddingProvider,
-        DocIntelMetrics metrics)
+        DocIntelMetrics metrics,
+        IAuditLogger auditLogger)
     {
         _db = db;
         _tenantContext = tenantContext;
         _chunker = chunker;
         _embeddingProvider = embeddingProvider;
         _metrics = metrics;
+        _auditLogger = auditLogger;
     }
 
     public async Task<DocumentSummaryDto> IngestDocumentAsync(
@@ -83,6 +86,12 @@ public sealed class RagService : IRagService
         await _db.SaveChangesAsync(cancellationToken);
 
         _metrics.RecordIngestion(tenant.Slug, totalTokens);
+        await _auditLogger.RecordAsync(
+            "document.ingested",
+            "Success",
+            document.Id.ToString(),
+            new { document.Title, document.ContentType, document.ChunkCount, document.TokenCount },
+            cancellationToken);
 
         return new DocumentSummaryDto(
             document.Id,
@@ -123,8 +132,17 @@ public sealed class RagService : IRagService
             return false;
         }
 
+        string deletedTitle = doc.Title;
         _db.Documents.Remove(doc);
         await _db.SaveChangesAsync(cancellationToken);
+
+        await _auditLogger.RecordAsync(
+            "document.deleted",
+            "Success",
+            documentId.ToString(),
+            new { Title = deletedTitle },
+            cancellationToken);
+
         return true;
     }
 
@@ -190,6 +208,12 @@ public sealed class RagService : IRagService
 
         await _db.SaveChangesAsync(cancellationToken);
         _metrics.RecordQuery(tenant.Slug, totalConsumed, latencyMs);
+        await _auditLogger.RecordAsync(
+            "query.executed",
+            "Success",
+            null,
+            new { request.TopK, ResultCount = citations.Count, TokensConsumed = totalConsumed, LatencyMs = latencyMs },
+            cancellationToken);
 
         return new QueryResponse(
             answer,
@@ -293,6 +317,13 @@ public sealed class RagService : IRagService
         if (tenant.MonthlyTokensUsed + requestedTokens > tenant.MonthlyTokenQuota)
         {
             _metrics.RecordQuotaRejection(tenant.Slug);
+            await _auditLogger.RecordAsync(
+                "quota.exceeded",
+                "Throttled",
+                null,
+                new { tenant.MonthlyTokenQuota, tenant.MonthlyTokensUsed, RequestedTokens = requestedTokens },
+                cancellationToken);
+
             throw new QuotaExceededException(
                 tenant.Slug,
                 tenant.MonthlyTokenQuota,

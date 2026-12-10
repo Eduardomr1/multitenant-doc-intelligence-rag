@@ -17,6 +17,7 @@ public sealed class DocIntelDbContext : DbContext
 
     public DbSet<Tenant> Tenants => Set<Tenant>();
     public DbSet<TenantApiKey> TenantApiKeys => Set<TenantApiKey>();
+    public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<DocumentChunk> DocumentChunks => Set<DocumentChunk>();
     public DbSet<QueryLog> QueryLogs => Set<QueryLog>();
@@ -81,6 +82,17 @@ public sealed class DocIntelDbContext : DbContext
             entity.ToTable("QueryLogs");
             entity.HasKey(x => x.Id);
             entity.Property(x => x.QueryText).HasMaxLength(2000).IsRequired();
+            entity.HasQueryFilter(x => _tenantContext.IsResolved && x.TenantId == _tenantContext.TenantId);
+        });
+
+        modelBuilder.Entity<AuditEvent>(entity =>
+        {
+            entity.ToTable("AuditEvents");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Action).HasMaxLength(80).IsRequired();
+            entity.Property(x => x.Actor).HasMaxLength(120).IsRequired();
+            entity.Property(x => x.ResourceId).HasMaxLength(100);
+            entity.Property(x => x.Outcome).HasMaxLength(32).IsRequired();
             entity.HasQueryFilter(x => _tenantContext.IsResolved && x.TenantId == _tenantContext.TenantId);
         });
     }
