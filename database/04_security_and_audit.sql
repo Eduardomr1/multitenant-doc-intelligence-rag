@@ -94,3 +94,30 @@ WHEN NOT MATCHED THEN
     INSERT (Id, TenantId, KeyPrefix, KeyHash, Label, Scopes, IsActive, ExpiresAt, LastUsedAt, CreatedAt)
     VALUES (src.Id, src.TenantId, src.KeyPrefix, src.KeyHash, src.Label, src.Scopes, src.IsActive, NULL, NULL, @Now);
 GO
+
+IF OBJECT_ID(N'dbo.AuditEvents', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.AuditEvents (
+        Id UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_AuditEvents PRIMARY KEY,
+        TenantId UNIQUEIDENTIFIER NOT NULL,
+        Action NVARCHAR(80) NOT NULL,
+        Actor NVARCHAR(120) NOT NULL,
+        ResourceId NVARCHAR(100) NULL,
+        Outcome NVARCHAR(32) NOT NULL,
+        DetailsJson NVARCHAR(MAX) NULL,
+        CreatedAt DATETIMEOFFSET(7) NOT NULL CONSTRAINT DF_AuditEvents_CreatedAt DEFAULT (SYSUTCDATETIME()),
+        CONSTRAINT FK_AuditEvents_Tenants FOREIGN KEY (TenantId) REFERENCES dbo.Tenants(Id) ON DELETE CASCADE
+    );
+END
+GO
+
+IF NOT EXISTS (
+    SELECT 1 FROM sys.indexes
+    WHERE name = N'IX_AuditEvents_TenantId_CreatedAt' AND object_id = OBJECT_ID(N'dbo.AuditEvents')
+)
+BEGIN
+    CREATE NONCLUSTERED INDEX IX_AuditEvents_TenantId_CreatedAt
+        ON dbo.AuditEvents (TenantId, CreatedAt DESC)
+        INCLUDE (Action, Actor, Outcome, ResourceId);
+END
+GO
