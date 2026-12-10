@@ -69,6 +69,7 @@ All `/api/v1/*` endpoints accept `X-Api-Key` / `Authorization: Bearer <key>` (or
 | `DELETE` | `/api/v1/documents/{id}` | `documents:write` | Delete a tenant-owned document and cascade-remove its chunks |
 | `POST` | `/api/v1/query` | `query:run` | Execute hybrid BM25 + vector RRF search and return synthesized answer + citations |
 | `GET` | `/api/v1/tenants/usage` | `admin:usage` | Retrieve tenant quota, token consumption, document count, and average query latency |
+| `GET` | `/api/v1/audit` | `admin:usage` | Query immutable, tenant-isolated audit trail (`page`, `pageSize`, `action` filter) |
 | `GET` | `/api/v1/auth/whoami` | *(authenticated)* | Inspect active tenant slug, auth mode (`api-key` / `header-fallback`), key prefix, and scopes |
 | `GET` | `/health` | — | Health check endpoint |
 | `GET` | `/metrics` | — | Prometheus metrics scraping endpoint |
