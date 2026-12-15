@@ -248,6 +248,25 @@ textarea {
   font-size: 0.9rem;
 }
 
+.doc-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.status-indexed { color: var(--ok); }
+.status-pending, .status-processing { color: var(--warn); }
+.status-failed { color: var(--danger); }
+
 .query-form {
   display: flex;
   gap: 0.5rem;

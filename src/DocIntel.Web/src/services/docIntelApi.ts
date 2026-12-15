@@ -1,4 +1,5 @@
 import type {
+  DocumentStatus,
   DocumentSummary,
   ProblemDetailsError,
   QueryResponse,
@@ -68,18 +69,33 @@ export const docIntelApi = {
 
   ingestDocument(
     tenantId: string,
-    payload: { title: string; content: string; contentType: string },
+    payload: { title: string; content: string; contentType: string; asyncMode?: boolean; idempotencyKey?: string },
     apiKey?: string,
   ): Promise<DocumentSummary> {
+    const query = payload.asyncMode ? '?async=true' : '';
+    const extraHeaders: Record<string, string> = {};
+    if (payload.idempotencyKey?.trim()) {
+      extraHeaders['Idempotency-Key'] = payload.idempotencyKey.trim();
+    }
+
     return requestJson<DocumentSummary>(
-      '/api/v1/documents',
+      `/api/v1/documents${query}`,
       tenantId,
       {
         method: 'POST',
-        body: JSON.stringify(payload),
+        headers: extraHeaders,
+        body: JSON.stringify({
+          title: payload.title,
+          content: payload.content,
+          contentType: payload.contentType,
+        }),
       },
       apiKey,
     );
+  },
+
+  getDocumentStatus(tenantId: string, documentId: string, apiKey?: string): Promise<DocumentStatus> {
+    return requestJson<DocumentStatus>(`/api/v1/documents/${documentId}/status`, tenantId, {}, apiKey);
   },
 
   deleteDocument(tenantId: string, documentId: string, apiKey?: string): Promise<void> {

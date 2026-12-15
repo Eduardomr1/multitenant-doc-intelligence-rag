@@ -4,7 +4,12 @@ import type { DocumentSummary } from '../types/api';
 interface DocumentIngestPanelProps {
   documents: DocumentSummary[];
   submitting: boolean;
-  onIngest: (payload: { title: string; content: string; contentType: string }) => Promise<void>;
+  onIngest: (payload: {
+    title: string;
+    content: string;
+    contentType: string;
+    asyncMode?: boolean;
+  }) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }
 
@@ -17,11 +22,17 @@ export const DocumentIngestPanel: React.FC<DocumentIngestPanelProps> = ({
   const [title, setTitle] = useState('');
   const [contentType, setContentType] = useState('text/markdown');
   const [content, setContent] = useState('');
+  const [asyncMode, setAsyncMode] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !content.trim()) return;
-    await onIngest({ title: title.trim(), content: content.trim(), contentType });
+    await onIngest({
+      title: title.trim(),
+      content: content.trim(),
+      contentType,
+      asyncMode,
+    });
     setTitle('');
     setContent('');
   };
@@ -67,8 +78,17 @@ export const DocumentIngestPanel: React.FC<DocumentIngestPanelProps> = ({
           />
         </div>
 
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={asyncMode}
+            onChange={(e) => setAsyncMode(e.target.checked)}
+          />
+          <span>Enqueue asynchronously via background worker (HTTP 202)</span>
+        </label>
+
         <button type="submit" className="btn-primary" disabled={submitting}>
-          {submitting ? 'Chunking & Indexing...' : 'Ingest & Index'}
+          {submitting ? 'Chunking & Indexing...' : asyncMode ? 'Enqueue Async' : 'Ingest & Index'}
         </button>
       </form>
 
@@ -78,24 +98,30 @@ export const DocumentIngestPanel: React.FC<DocumentIngestPanelProps> = ({
           <p className="muted">No documents indexed in this tenant yet.</p>
         ) : (
           <ul>
-            {documents.map((doc) => (
-              <li key={doc.id} className="doc-item">
-                <div>
-                  <strong>{doc.title}</strong>
-                  <span className="meta">
-                    {doc.contentType} · {doc.chunkCount} chunks · {doc.tokenCount} tokens
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => onDelete(doc.id)}
-                  aria-label={`Delete ${doc.title}`}
-                >
-                  Delete
-                </button>
-              </li>
-            ))}
+            {documents.map((doc) => {
+              const status = doc.status ?? 'Indexed';
+              return (
+                <li key={doc.id} className="doc-item">
+                  <div>
+                    <div className="doc-title-row">
+                      <strong>{doc.title}</strong>
+                      <span className={`badge status-${status.toLowerCase()}`}>{status}</span>
+                    </div>
+                    <span className="meta">
+                      {doc.contentType} · {doc.chunkCount} chunks · {doc.tokenCount} tokens
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={() => onDelete(doc.id)}
+                    aria-label={`Delete ${doc.title}`}
+                  >
+                    Delete
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

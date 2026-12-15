@@ -157,4 +157,28 @@ describe('DocIntel Web App', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('Access Denied (403)');
     });
   });
+
+  it('supports async ingestion mode and surfaces 409 duplicate alerts', async () => {
+    mockedApi.ingestDocument.mockRejectedValueOnce(
+      new ApiError(409, 'Duplicate document content', 'Duplicate document content already exists.'),
+    );
+
+    render(<App />);
+    await screen.findByText('Alpha Engineering Labs');
+    expect(screen.getByText('Indexed')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText(/Enqueue asynchronously/i));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Duplicate Spec' } });
+    fireEvent.change(screen.getByLabelText('Content'), { target: { value: 'Same body' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enqueue Async' }));
+
+    await waitFor(() => {
+      expect(mockedApi.ingestDocument).toHaveBeenCalledWith(
+        'tenant-alpha',
+        expect.objectContaining({ asyncMode: true }),
+        undefined,
+      );
+      expect(screen.getByRole('alert')).toHaveTextContent('Duplicate Document (409)');
+    });
+  });
 });

@@ -5,6 +5,19 @@ export interface DocumentSummary {
   tokenCount: number;
   chunkCount: number;
   createdAt: string;
+  status?: string;
+  processedAt?: string | null;
+}
+
+export interface DocumentStatus {
+  id: string;
+  title: string;
+  status: string;
+  chunkCount: number;
+  tokenCount: number;
+  errorMessage?: string | null;
+  createdAt: string;
+  processedAt?: string | null;
 }
 
 export interface Citation {

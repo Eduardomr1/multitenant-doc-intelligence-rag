@@ -10,6 +10,7 @@ function formatApiError(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
     if (err.status === 401) return `Authentication Failed (401): ${err.detail}`;
     if (err.status === 403) return `Access Denied (403): ${err.detail}`;
+    if (err.status === 409) return `Duplicate Document (409): ${err.detail}`;
     if (err.status === 429) return `Quota Exceeded (429): ${err.detail}`;
     return err.detail || err.message;
   }
@@ -56,7 +57,12 @@ export const App: React.FC = () => {
     void refreshTenantState(tenantId, apiKey);
   }, [tenantId, apiKey, refreshTenantState]);
 
-  const handleIngest = async (payload: { title: string; content: string; contentType: string }) => {
+  const handleIngest = async (payload: {
+    title: string;
+    content: string;
+    contentType: string;
+    asyncMode?: boolean;
+  }) => {
     setSubmitting(true);
     setErrorBanner(null);
     const activeKey = apiKey.trim() || undefined;
