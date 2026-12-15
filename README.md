@@ -64,7 +64,8 @@ All `/api/v1/*` endpoints accept `X-Api-Key` / `Authorization: Bearer <key>` (or
 
 | Method | Endpoint | Required Scope | Description |
 | --- | --- | --- | --- |
-| `POST` | `/api/v1/documents` | `documents:write` | Ingest `text/plain`, `text/markdown`, or `application/json`, chunk, embed, and index |
+| `POST` | `/api/v1/documents` | `documents:write` | Ingest `text/plain`, `text/markdown`, or `application/json`; supports `Idempotency-Key` replay (`200`), SHA-256 dedup (`409`), and `?async=true` background queue (`202`) |
+| `GET` | `/api/v1/documents/{id}/status` | `documents:read` | Poll tenant-isolated ingestion status (`Pending` → `Processing` → `Indexed` / `Failed`) |
 | `GET` | `/api/v1/documents` | `documents:read` | List documents scoped to the active tenant |
 | `DELETE` | `/api/v1/documents/{id}` | `documents:write` | Delete a tenant-owned document and cascade-remove its chunks |
 | `POST` | `/api/v1/query` | `query:run` | Execute hybrid BM25 + vector RRF search and return synthesized answer + citations |
@@ -87,6 +88,7 @@ sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\01_schema.sql -I -b
 sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\02_indexes_and_views.sql -I -b
 sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\03_seed_data.sql -I -b
 sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\04_security_and_audit.sql -I -b
+sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\05_async_ingestion.sql -I -b
 ```
 
 ### 2. Backend (.NET 9)
