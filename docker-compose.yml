@@ -12,6 +12,22 @@ services:
       timeout: 5s
       retries: 10
 
+  db-init:
+    image: mcr.microsoft.com/mssql-tools
+    volumes:
+      - ./database:/scripts:ro
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        for f in /scripts/01_schema.sql /scripts/02_indexes_and_views.sql /scripts/03_seed_data.sql /scripts/04_security_and_audit.sql /scripts/05_async_ingestion.sql /scripts/06_metadata_and_chat_sessions.sql; do
+          echo "Running $$f..."
+          /opt/mssql-tools/bin/sqlcmd -S sqlserver,1433 -U sa -P "DocIntel_Strong_Password_2026!" -I -b -i "$$f" || exit 1
+        done
+
   api:
     build:
       context: .
@@ -20,11 +36,12 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=DocIntelDb;User Id=sa;Password=DocIntel_Strong_Password_2026!;TrustServerCertificate=True;"
       Embeddings__Provider: "Local"
+      Synthesis__Provider: "Local"
     ports:
       - "8080:8080"
     depends_on:
-      sqlserver:
-        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
 
   web:
     build:
@@ -32,5 +49,14 @@ services:
       dockerfile: Dockerfile
     ports:
       - "3000:80"
+    depends_on:
+      - api
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
     depends_on:
       - api

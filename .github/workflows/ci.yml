@@ -24,7 +24,7 @@ jobs:
       - name: Build (Release, 0 warnings)
         run: dotnet build DocIntel.sln --configuration Release --no-restore
 
-      - name: Run unit & integration tests
+      - name: Run unit, evaluation, and integration tests
         run: dotnet test DocIntel.sln --configuration Release --no-build --verbosity normal
 
   frontend:
@@ -51,3 +51,37 @@ jobs:
 
       - name: Build production bundle
         run: npm run build
+
+  sql-migrations:
+    runs-on: ubuntu-latest
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "DocIntel_CI_Password_2026!"
+        ports:
+          - 1433:1433
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify SQL scripts 2x idempotently
+        run: |
+          docker run --rm --network host \
+            -v "${{ github.workspace }}/database:/scripts:ro" \
+            --entrypoint /bin/bash \
+            mcr.microsoft.com/mssql/server:2022-latest -c '
+              set -e
+              for i in $(seq 1 30); do
+                /opt/mssql-tools18/bin/sqlcmd -S 127.0.0.1,1433 -U sa -P "DocIntel_CI_Password_2026!" -C -Q "SELECT 1" && break
+                sleep 2
+              done
+              for pass in 1 2; do
+                echo "=== SQL Idempotency Pass $pass ==="
+                for f in /scripts/01_schema.sql /scripts/02_indexes_and_views.sql /scripts/03_seed_data.sql /scripts/04_security_and_audit.sql /scripts/05_async_ingestion.sql /scripts/06_metadata_and_chat_sessions.sql; do
+                  echo "Executing $f"
+                  /opt/mssql-tools18/bin/sqlcmd -S 127.0.0.1,1433 -U sa -P "DocIntel_CI_Password_2026!" -C -I -b -i "$f"
+                done
+              done
+            '
