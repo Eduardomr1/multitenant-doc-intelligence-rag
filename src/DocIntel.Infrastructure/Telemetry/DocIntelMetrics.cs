@@ -12,6 +12,8 @@ public sealed class DocIntelMetrics
     private readonly Counter<long> _tokensConsumed;
     private readonly Counter<long> _quotaRejections;
     private readonly Counter<long> _authFailures;
+    private readonly Counter<long> _cacheHits;
+    private readonly Counter<long> _cacheMisses;
     private readonly Histogram<double> _queryLatencyMs;
 
     public DocIntelMetrics(IMeterFactory meterFactory)
@@ -23,6 +25,8 @@ public sealed class DocIntelMetrics
         _tokensConsumed = meter.CreateCounter<long>("docintel.tokens.consumed", description: "Total tokens consumed across ingestion and queries");
         _quotaRejections = meter.CreateCounter<long>("docintel.quota.rejections", description: "Total requests rejected due to tenant quota exhaustion");
         _authFailures = meter.CreateCounter<long>("docintel.auth.failures", description: "Total authentication and authorization failures");
+        _cacheHits = meter.CreateCounter<long>("docintel.cache.hits", description: "Total tenant cache hits");
+        _cacheMisses = meter.CreateCounter<long>("docintel.cache.misses", description: "Total tenant cache misses");
         _queryLatencyMs = meter.CreateHistogram<double>("docintel.query.latency_ms", unit: "ms", description: "Hybrid RAG query execution latency in milliseconds");
     }
 
@@ -56,5 +60,15 @@ public sealed class DocIntelMetrics
     public void RecordAuthFailure(string reason)
     {
         _authFailures.Add(1, new KeyValuePair<string, object?>("reason", reason));
+    }
+
+    public void RecordCacheHit(string tenantSlug, string category)
+    {
+        _cacheHits.Add(1, new KeyValuePair<string, object?>("tenant", tenantSlug), new KeyValuePair<string, object?>("category", category));
+    }
+
+    public void RecordCacheMiss(string tenantSlug, string category)
+    {
+        _cacheMisses.Add(1, new KeyValuePair<string, object?>("tenant", tenantSlug), new KeyValuePair<string, object?>("category", category));
     }
 }

@@ -21,6 +21,8 @@ public sealed class DocIntelDbContext : DbContext
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<DocumentChunk> DocumentChunks => Set<DocumentChunk>();
     public DbSet<QueryLog> QueryLogs => Set<QueryLog>();
+    public DbSet<ChatSession> ChatSessions => Set<ChatSession>();
+    public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -62,6 +64,8 @@ public sealed class DocIntelDbContext : DbContext
             entity.Property(x => x.ContentHash).HasMaxLength(64).IsRequired();
             entity.Property(x => x.IdempotencyKey).HasMaxLength(128);
             entity.Property(x => x.ErrorMessage).HasMaxLength(1000);
+            entity.Property(x => x.Category).HasMaxLength(100);
+            entity.Property(x => x.SourceUri).HasMaxLength(500);
             entity.HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
             entity.HasIndex(x => new { x.TenantId, x.ContentHash });
             entity.HasOne(x => x.Tenant)
@@ -99,6 +103,27 @@ public sealed class DocIntelDbContext : DbContext
             entity.Property(x => x.Actor).HasMaxLength(120).IsRequired();
             entity.Property(x => x.ResourceId).HasMaxLength(100);
             entity.Property(x => x.Outcome).HasMaxLength(32).IsRequired();
+            entity.HasQueryFilter(x => _tenantContext.IsResolved && x.TenantId == _tenantContext.TenantId);
+        });
+
+        modelBuilder.Entity<ChatSession>(entity =>
+        {
+            entity.ToTable("ChatSessions");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Title).HasMaxLength(200).IsRequired();
+            entity.HasQueryFilter(x => _tenantContext.IsResolved && x.TenantId == _tenantContext.TenantId);
+        });
+
+        modelBuilder.Entity<ChatMessage>(entity =>
+        {
+            entity.ToTable("ChatMessages");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Role).HasMaxLength(32).IsRequired();
+            entity.Property(x => x.Content).IsRequired();
+            entity.HasOne(x => x.Session)
+                .WithMany(s => s.Messages)
+                .HasForeignKey(x => x.SessionId)
+                .OnDelete(DeleteBehavior.Cascade);
             entity.HasQueryFilter(x => _tenantContext.IsResolved && x.TenantId == _tenantContext.TenantId);
         });
     }

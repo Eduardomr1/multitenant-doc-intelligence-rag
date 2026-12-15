@@ -1,9 +1,12 @@
 using DocIntel.Application.Abstractions;
+using DocIntel.Application.Parsers;
 using DocIntel.Application.Rag;
+using DocIntel.Infrastructure.Caching;
 using DocIntel.Infrastructure.Embeddings;
 using DocIntel.Infrastructure.Ingestion;
 using DocIntel.Infrastructure.MultiTenancy;
 using DocIntel.Infrastructure.Persistence;
+using DocIntel.Infrastructure.Rag;
 using DocIntel.Infrastructure.Services;
 using DocIntel.Infrastructure.Telemetry;
 using Microsoft.EntityFrameworkCore;
@@ -26,18 +29,21 @@ public static class DependencyInjection
 
         services.AddScoped<MutableTenantContext>();
         services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<MutableTenantContext>());
+        services.AddSingleton<IDocumentParser>(_ => new CompositeDocumentParser());
         services.AddSingleton<ISemanticChunker, SemanticChunker>();
+        services.AddSingleton<IReranker, HeuristicReranker>();
+        services.AddSingleton<ITenantCache, InMemoryTenantCache>();
         services.AddSingleton<IIngestionQueue, ChannelIngestionQueue>();
         services.AddSingleton<DocIntelMetrics>();
 
-        var section = configuration.GetSection(EmbeddingOptions.SectionName);
+        var embSection = configuration.GetSection(EmbeddingOptions.SectionName);
         var embOptions = new EmbeddingOptions
         {
-            Provider = section["Provider"] ?? "Local",
-            Endpoint = section["Endpoint"],
-            ApiKey = section["ApiKey"],
-            Model = section["Model"] ?? "text-embedding-3-small",
-            Dimensions = int.TryParse(section["Dimensions"], out var dims) ? dims : 256
+            Provider = embSection["Provider"] ?? "Local",
+            Endpoint = embSection["Endpoint"],
+            ApiKey = embSection["ApiKey"],
+            Model = embSection["Model"] ?? "text-embedding-3-small",
+            Dimensions = int.TryParse(embSection["Dimensions"], out var dims) ? dims : 256
         };
         services.AddSingleton(embOptions);
 
@@ -52,8 +58,31 @@ public static class DependencyInjection
             services.AddSingleton<IEmbeddingProvider, DeterministicEmbeddingProvider>();
         }
 
+        var synSection = configuration.GetSection(SynthesisOptions.SectionName);
+        var synOptions = new SynthesisOptions
+        {
+            Provider = synSection["Provider"] ?? "Local",
+            Endpoint = synSection["Endpoint"],
+            ApiKey = synSection["ApiKey"],
+            Model = synSection["Model"] ?? "gpt-4o-mini"
+        };
+        services.AddSingleton(synOptions);
+
+        if (string.Equals(synOptions.Provider, "OpenAI", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(synOptions.Provider, "Gemini", StringComparison.OrdinalIgnoreCase))
+        {
+            services.AddSingleton<ExtractiveAnswerSynthesizer>();
+            services.AddSingleton<IAnswerSynthesizer, HttpAnswerSynthesizer>();
+        }
+        else
+        {
+            services.AddSingleton<IAnswerSynthesizer, ExtractiveAnswerSynthesizer>();
+        }
+
         services.AddScoped<IAuditLogger, AuditLogger>();
         services.AddScoped<IRagService, RagService>();
+        services.AddScoped<IChatSessionService, ChatSessionService>();
+        services.AddScoped<ITenantAdminService, TenantAdminService>();
         return services;
     }
 }
