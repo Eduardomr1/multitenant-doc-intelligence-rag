@@ -46,6 +46,28 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
                 await httpContext.Response.WriteAsJsonAsync(quotaProblem, cancellationToken);
                 return true;
 
+            case DuplicateDocumentException dupEx:
+                _logger.LogInformation(
+                    "Duplicate document rejected for tenant {TenantSlug}: existing {DocumentId}",
+                    dupEx.TenantSlug,
+                    dupEx.ExistingDocumentId);
+
+                httpContext.Response.StatusCode = StatusCodes.Status409Conflict;
+                var dupProblem = new ProblemDetails
+                {
+                    Status = StatusCodes.Status409Conflict,
+                    Title = "Duplicate document content",
+                    Detail = dupEx.Message,
+                    Type = "https://httpstatuses.com/409",
+                    Instance = httpContext.Request.Path
+                };
+                dupProblem.Extensions["tenantSlug"] = dupEx.TenantSlug;
+                dupProblem.Extensions["existingDocumentId"] = dupEx.ExistingDocumentId;
+                dupProblem.Extensions["contentHash"] = dupEx.ContentHash;
+
+                await httpContext.Response.WriteAsJsonAsync(dupProblem, cancellationToken);
+                return true;
+
             case ValidationException valEx:
                 httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
                 var errors = valEx.Errors

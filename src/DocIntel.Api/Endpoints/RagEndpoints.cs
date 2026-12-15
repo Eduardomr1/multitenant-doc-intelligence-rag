@@ -15,21 +15,54 @@ public static class RagEndpoints
 
         group.MapPost("/documents", async (
             IngestDocumentRequest request,
+            HttpContext httpContext,
             IValidator<IngestDocumentRequest> validator,
             IRagService ragService,
+            bool? async,
             CancellationToken ct) =>
         {
             await validator.ValidateAndThrowAsync(request, ct);
-            var created = await ragService.IngestDocumentAsync(request, ct);
-            return Results.Created($"/api/v1/documents/{created.Id}", created);
+            string? idempotencyKey = httpContext.Request.Headers["Idempotency-Key"].FirstOrDefault();
+            var result = await ragService.IngestDocumentAsync(request, idempotencyKey, async ?? false, ct);
+
+            if (result.IsIdempotentReplay)
+            {
+                httpContext.Response.Headers["X-Idempotent-Replay"] = "true";
+                return Results.Ok(result.Document);
+            }
+
+            if (result.IsAsyncQueued)
+            {
+                return Results.Accepted($"/api/v1/documents/{result.Document.Id}/status", result.Document);
+            }
+
+            return Results.Created($"/api/v1/documents/{result.Document.Id}", result.Document);
         })
         .RequireScope(TenantScopes.DocumentsWrite)
         .WithName("IngestDocument")
+        .Produces<DocumentSummaryDto>(StatusCodes.Status200OK)
         .Produces<DocumentSummaryDto>(StatusCodes.Status201Created)
+        .Produces<DocumentSummaryDto>(StatusCodes.Status202Accepted)
         .ProducesProblem(StatusCodes.Status400BadRequest)
         .ProducesProblem(StatusCodes.Status401Unauthorized)
         .ProducesProblem(StatusCodes.Status403Forbidden)
+        .ProducesProblem(StatusCodes.Status409Conflict)
         .ProducesProblem(StatusCodes.Status429TooManyRequests);
+
+        group.MapGet("/documents/{id:guid}/status", async (
+            Guid id,
+            IRagService ragService,
+            CancellationToken ct) =>
+        {
+            var status = await ragService.GetDocumentStatusAsync(id, ct);
+            return status is not null ? Results.Ok(status) : Results.NotFound();
+        })
+        .RequireScope(TenantScopes.DocumentsRead)
+        .WithName("GetDocumentStatus")
+        .Produces<DocumentStatusDto>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status404NotFound)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status403Forbidden);
 
         group.MapGet("/documents", async (
             IRagService ragService,

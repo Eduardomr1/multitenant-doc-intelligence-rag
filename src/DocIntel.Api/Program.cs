@@ -1,6 +1,7 @@
 using DocIntel.Api.Endpoints;
 using DocIntel.Api.Middleware;
 using DocIntel.Api.Security;
+using DocIntel.Api.Workers;
 using DocIntel.Application.Validators;
 using DocIntel.Infrastructure;
 using DocIntel.Infrastructure.Telemetry;
@@ -21,6 +22,7 @@ builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddValidatorsFromAssemblyContaining<IngestDocumentRequestValidator>();
 builder.Services.AddDocIntelInfrastructure(builder.Configuration);
+builder.Services.AddHostedService<DocumentIngestionWorker>();
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
