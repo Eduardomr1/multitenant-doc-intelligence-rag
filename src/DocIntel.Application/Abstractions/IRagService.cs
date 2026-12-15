@@ -12,8 +12,14 @@ public interface IRagService
 
     Task<DocumentStatusDto?> GetDocumentStatusAsync(Guid documentId, CancellationToken cancellationToken = default);
     Task ProcessQueuedDocumentAsync(Guid documentId, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<DocumentSummaryDto>> ListDocumentsAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<DocumentSummaryDto>> ListDocumentsAsync(
+        string? tag = null,
+        string? contentType = null,
+        string? search = null,
+        CancellationToken cancellationToken = default);
     Task<bool> DeleteDocumentAsync(Guid documentId, CancellationToken cancellationToken = default);
     Task<QueryResponse> QueryAsync(QueryRequest request, CancellationToken cancellationToken = default);
+    Task<StreamingQueryPlan> PrepareStreamingQueryAsync(QueryRequest request, CancellationToken cancellationToken = default);
     Task<TenantUsageDto> GetTenantUsageAsync(CancellationToken cancellationToken = default);
+    Task<TenantAnalyticsDto> GetTenantAnalyticsAsync(CancellationToken cancellationToken = default);
 }

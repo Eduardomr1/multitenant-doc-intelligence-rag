@@ -13,6 +13,9 @@ public sealed class Document : ITenantScoped
     public string ContentHash { get; set; } = string.Empty;
     public string? IdempotencyKey { get; set; }
     public string? ErrorMessage { get; set; }
+    public string? TagsJson { get; set; }
+    public string? Category { get; set; }
+    public string? SourceUri { get; set; }
     public string? MetadataJson { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? ProcessedAt { get; set; }

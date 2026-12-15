@@ -4,7 +4,10 @@ public sealed record IngestDocumentRequest(
     string Title,
     string Content,
     string ContentType = "text/plain",
-    string? MetadataJson = null);
+    string? MetadataJson = null,
+    IReadOnlyList<string>? Tags = null,
+    string? Category = null,
+    string? SourceUri = null);
 
 public sealed record DocumentSummaryDto(
     Guid Id,
@@ -14,7 +17,9 @@ public sealed record DocumentSummaryDto(
     int ChunkCount,
     DateTimeOffset CreatedAt,
     string Status = "Indexed",
-    DateTimeOffset? ProcessedAt = null);
+    DateTimeOffset? ProcessedAt = null,
+    IReadOnlyList<string>? Tags = null,
+    string? Category = null);
 
 public sealed record IngestDocumentResult(
     DocumentSummaryDto Document,
@@ -33,7 +38,12 @@ public sealed record DocumentStatusDto(
 
 public sealed record QueryRequest(
     string Query,
-    int TopK = 5);
+    int TopK = 5,
+    double VectorWeight = 1.0,
+    double Bm25Weight = 1.0,
+    IReadOnlyList<string>? Tags = null,
+    IReadOnlyList<Guid>? DocumentIds = null,
+    bool UseReranker = true);
 
 public sealed record CitationDto(
     Guid DocumentId,
@@ -51,6 +61,13 @@ public sealed record QueryResponse(
     int TokensConsumed,
     double LatencyMs,
     string EmbeddingProvider);
+
+public sealed record StreamingQueryPlan(
+    IReadOnlyList<CitationDto> Citations,
+    IAsyncEnumerable<string> AnswerTokens,
+    string EmbeddingProvider,
+    string SynthesizerProvider,
+    Func<string, CancellationToken, Task<(int TokensConsumed, double LatencyMs)>> CompleteAsync);
 
 public sealed record TenantUsageDto(
     string TenantSlug,

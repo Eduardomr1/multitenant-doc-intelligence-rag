@@ -118,12 +118,29 @@ public static class HybridSearchEngine
         string query,
         float[] queryEmbedding,
         IReadOnlyList<IndexedChunk> corpus,
-        int topK)
+        int topK) =>
+        RankHybrid(query, queryEmbedding, corpus, topK, vectorWeight: 1.0, bm25Weight: 1.0);
+
+    public static IReadOnlyList<CitationDto> RankHybrid(
+        string query,
+        float[] queryEmbedding,
+        IReadOnlyList<IndexedChunk> corpus,
+        int topK,
+        double vectorWeight,
+        double bm25Weight)
     {
         int n = corpus.Count;
         if (n == 0 || topK <= 0)
         {
             return Array.Empty<CitationDto>();
+        }
+
+        double vw = Math.Max(0.0, vectorWeight);
+        double bw = Math.Max(0.0, bm25Weight);
+        if (vw <= 0.0 && bw <= 0.0)
+        {
+            vw = 1.0;
+            bw = 1.0;
         }
 
         var vectorScores = new double[n];
@@ -152,8 +169,7 @@ public static class HybridSearchEngine
         var fused = new List<(int Index, double RrfScore)>(n);
         for (int i = 0; i < n; i++)
         {
-            double rrf = (1.0 / (RrfK + vectorRank[i])) + (1.0 / (RrfK + bm25Rank[i]));
-            // Small deterministic tie-breaker favoring direct lexical + semantic match
+            double rrf = (vw / (RrfK + vectorRank[i])) + (bw / (RrfK + bm25Rank[i]));
             double score = rrf + (bm25Scores[i] > 0 ? 1e-4 : 0.0);
             fused.Add((i, score));
         }
