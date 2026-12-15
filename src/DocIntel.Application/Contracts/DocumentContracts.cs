@@ -12,7 +12,24 @@ public sealed record DocumentSummaryDto(
     string ContentType,
     int TokenCount,
     int ChunkCount,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    string Status = "Indexed",
+    DateTimeOffset? ProcessedAt = null);
+
+public sealed record IngestDocumentResult(
+    DocumentSummaryDto Document,
+    bool IsIdempotentReplay,
+    bool IsAsyncQueued);
+
+public sealed record DocumentStatusDto(
+    Guid Id,
+    string Title,
+    string Status,
+    int ChunkCount,
+    int TokenCount,
+    string? ErrorMessage,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? ProcessedAt);
 
 public sealed record QueryRequest(
     string Query,
