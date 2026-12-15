@@ -361,3 +361,32 @@ textarea {
   border-radius: 8px;
   margin-bottom: 1rem;
 }
+
+.hl-token {
+  background: rgba(79, 140, 255, 0.35);
+  color: #fff;
+  padding: 0 0.2rem;
+  border-radius: 3px;
+}
+
+.filter-input {
+  max-width: 210px;
+  font-size: 0.82rem;
+  padding: 0.35rem 0.6rem;
+}
+
+.file-dropzone,
+.dropzone {
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  padding: 0.85rem;
+  margin-bottom: 0.9rem;
+  text-align: center;
+  background: rgba(27, 36, 64, 0.45);
+  cursor: pointer;
+}
+
+.file-dropzone:hover,
+.dropzone:hover {
+  border-color: var(--accent);
+}

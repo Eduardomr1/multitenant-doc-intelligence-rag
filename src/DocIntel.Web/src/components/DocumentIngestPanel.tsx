@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { DocumentSummary } from '../types/api';
+import { FileDropZone } from './FileDropZone';
 
 interface DocumentIngestPanelProps {
   documents: DocumentSummary[];
@@ -8,6 +9,7 @@ interface DocumentIngestPanelProps {
     title: string;
     content: string;
     contentType: string;
+    tags?: string[];
     asyncMode?: boolean;
   }) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -22,24 +24,53 @@ export const DocumentIngestPanel: React.FC<DocumentIngestPanelProps> = ({
   const [title, setTitle] = useState('');
   const [contentType, setContentType] = useState('text/markdown');
   const [content, setContent] = useState('');
+  const [tagsInput, setTagsInput] = useState('');
+  const [filterText, setFilterText] = useState('');
   const [asyncMode, setAsyncMode] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !content.trim()) return;
+    const tags = tagsInput
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+
     await onIngest({
       title: title.trim(),
       content: content.trim(),
       contentType,
+      tags: tags.length > 0 ? tags : undefined,
       asyncMode,
     });
     setTitle('');
     setContent('');
+    setTagsInput('');
   };
+
+  const visibleDocuments = filterText.trim()
+    ? documents.filter((doc) => {
+        const q = filterText.trim().toLowerCase();
+        return (
+          doc.title.toLowerCase().includes(q) ||
+          doc.contentType.toLowerCase().includes(q) ||
+          (doc.tags ?? []).some((t) => t.toLowerCase().includes(q))
+        );
+      })
+    : documents;
 
   return (
     <section className="card" aria-label="Document Ingestion">
       <h2>Ingest Document</h2>
+      <FileDropZone
+        disabled={submitting}
+        onFileLoaded={(file) => {
+          setTitle(file.title);
+          setContent(file.content);
+          setContentType(file.contentType);
+        }}
+      />
+
       <form onSubmit={handleSubmit} className="stack">
         <div className="field">
           <label htmlFor="doc-title">Title</label>
@@ -63,7 +94,20 @@ export const DocumentIngestPanel: React.FC<DocumentIngestPanelProps> = ({
             <option value="text/markdown">Markdown (text/markdown)</option>
             <option value="text/plain">Plain Text (text/plain)</option>
             <option value="application/json">Structured JSON (application/json)</option>
+            <option value="text/csv">CSV Table (text/csv)</option>
+            <option value="text/tab-separated-values">TSV Table (text/tab-separated-values)</option>
           </select>
+        </div>
+
+        <div className="field">
+          <label htmlFor="doc-tags">Tags (comma-separated, optional)</label>
+          <input
+            id="doc-tags"
+            type="text"
+            placeholder="security, compliance, architecture"
+            value={tagsInput}
+            onChange={(e) => setTagsInput(e.target.value)}
+          />
         </div>
 
         <div className="field">
@@ -71,7 +115,7 @@ export const DocumentIngestPanel: React.FC<DocumentIngestPanelProps> = ({
           <textarea
             id="doc-content"
             rows={5}
-            placeholder="Paste document text, Markdown, or JSON..."
+            placeholder="Paste document text, Markdown, JSON, or CSV..."
             value={content}
             onChange={(e) => setContent(e.target.value)}
             required
@@ -93,12 +137,24 @@ export const DocumentIngestPanel: React.FC<DocumentIngestPanelProps> = ({
       </form>
 
       <div className="doc-list">
-        <h3>Tenant Corpus ({documents.length})</h3>
-        {documents.length === 0 ? (
+        <div className="card-header">
+          <h3>Tenant Corpus ({visibleDocuments.length})</h3>
+          {documents.length > 0 && (
+            <input
+              aria-label="Filter corpus"
+              className="filter-input"
+              type="search"
+              placeholder="Filter by title or tag..."
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+            />
+          )}
+        </div>
+        {visibleDocuments.length === 0 ? (
           <p className="muted">No documents indexed in this tenant yet.</p>
         ) : (
           <ul>
-            {documents.map((doc) => {
+            {visibleDocuments.map((doc) => {
               const status = doc.status ?? 'Indexed';
               return (
                 <li key={doc.id} className="doc-item">

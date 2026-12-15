@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { Citation, QueryResponse } from '../types/api';
+import { CitationHighlighter } from './CitationHighlighter';
 
 interface QueryConsoleProps {
   searching: boolean;
@@ -13,6 +14,7 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
   onQuery,
 }) => {
   const [queryText, setQueryText] = useState('');
+  const [lastExecutedQuery, setLastExecutedQuery] = useState('');
   const [topK, setTopK] = useState(5);
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null);
 
@@ -20,12 +22,13 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
     e.preventDefault();
     if (!queryText.trim()) return;
     setSelectedCitation(null);
+    setLastExecutedQuery(queryText.trim());
     await onQuery({ query: queryText.trim(), topK });
   };
 
   return (
     <section className="card" aria-label="Hybrid RAG Query Console">
-      <h2>Hybrid RAG Query Console (BM25 + Vector RRF)</h2>
+      <h2>Hybrid RAG Query Console (BM25 + Vector RRF + Reranker)</h2>
       <form onSubmit={handleSearch} className="query-form">
         <input
           aria-label="Search query"
@@ -79,7 +82,9 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
                     <span className="citation-rank">[{idx + 1}] {c.title}</span>
                     <span className="badge">p.{c.pageNumber}</span>
                   </div>
-                  <p className="citation-snippet">{c.snippet}</p>
+                  <p className="citation-snippet">
+                    <CitationHighlighter text={c.snippet} query={lastExecutedQuery} />
+                  </p>
                   <div className="citation-scores">
                     <span>RRF: {c.score.toFixed(4)}</span>
                     <span>Vec: {c.vectorScore.toFixed(3)}</span>
@@ -95,7 +100,9 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
               <h4>
                 Citation Detail — {selectedCitation.title} (Page {selectedCitation.pageNumber}, Chunk #{selectedCitation.chunkIndex})
               </h4>
-              <p>{selectedCitation.snippet}</p>
+              <p>
+                <CitationHighlighter text={selectedCitation.snippet} query={lastExecutedQuery} />
+              </p>
               <span className="meta">Document ID: {selectedCitation.documentId}</span>
             </div>
           )}

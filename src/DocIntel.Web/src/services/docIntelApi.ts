@@ -3,6 +3,7 @@ import type {
   DocumentSummary,
   ProblemDetailsError,
   QueryResponse,
+  TenantAnalytics,
   TenantUsage,
 } from '../types/api';
 
@@ -69,7 +70,14 @@ export const docIntelApi = {
 
   ingestDocument(
     tenantId: string,
-    payload: { title: string; content: string; contentType: string; asyncMode?: boolean; idempotencyKey?: string },
+    payload: {
+      title: string;
+      content: string;
+      contentType: string;
+      tags?: string[];
+      asyncMode?: boolean;
+      idempotencyKey?: string;
+    },
     apiKey?: string,
   ): Promise<DocumentSummary> {
     const query = payload.asyncMode ? '?async=true' : '';
@@ -88,6 +96,7 @@ export const docIntelApi = {
           title: payload.title,
           content: payload.content,
           contentType: payload.contentType,
+          tags: payload.tags,
         }),
       },
       apiKey,
@@ -127,5 +136,9 @@ export const docIntelApi = {
 
   getUsage(tenantId: string, apiKey?: string): Promise<TenantUsage> {
     return requestJson<TenantUsage>('/api/v1/tenants/usage', tenantId, {}, apiKey);
+  },
+
+  getAnalytics(tenantId: string, apiKey?: string): Promise<TenantAnalytics> {
+    return requestJson<TenantAnalytics>('/api/v1/tenants/analytics', tenantId, {}, apiKey);
   },
 };

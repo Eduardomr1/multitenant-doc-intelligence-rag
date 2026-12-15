@@ -7,6 +7,26 @@ export interface DocumentSummary {
   createdAt: string;
   status?: string;
   processedAt?: string | null;
+  tags?: string[] | null;
+  category?: string | null;
+}
+
+export interface TenantAnalytics {
+  tenantSlug: string;
+  p50LatencyMs: number;
+  p95LatencyMs: number;
+  cacheHitRatePercent: number;
+  dailySeries: {
+    date: string;
+    queryCount: number;
+    tokensConsumed: number;
+    avgLatencyMs: number;
+  }[];
+  topDocuments: {
+    documentId: string;
+    title: string;
+    queryHits: number;
+  }[];
 }
 
 export interface DocumentStatus {

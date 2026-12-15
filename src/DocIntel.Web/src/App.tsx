@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { DocumentIngestPanel } from './components/DocumentIngestPanel';
 import { QueryConsole } from './components/QueryConsole';
 import { QuotaMeter } from './components/QuotaMeter';
 import { TenantSelector } from './components/TenantSelector';
 import { ApiError, docIntelApi } from './services/docIntelApi';
-import type { DocumentSummary, QueryResponse, TenantUsage } from './types/api';
+import type { DocumentSummary, QueryResponse, TenantAnalytics, TenantUsage } from './types/api';
 
 function formatApiError(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
@@ -22,6 +23,7 @@ export const App: React.FC = () => {
   const [apiKey, setApiKey] = useState<string>('');
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [usage, setUsage] = useState<TenantUsage | null>(null);
+  const [analytics, setAnalytics] = useState<TenantAnalytics | null>(null);
   const [queryResult, setQueryResult] = useState<QueryResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -36,11 +38,16 @@ export const App: React.FC = () => {
       const docs = await docIntelApi.listDocuments(slug, activeKey);
       setDocuments(docs);
       try {
-        const tenantUsage = await docIntelApi.getUsage(slug, activeKey);
+        const [tenantUsage, tenantAnalytics] = await Promise.all([
+          docIntelApi.getUsage(slug, activeKey),
+          docIntelApi.getAnalytics(slug, activeKey),
+        ]);
         setUsage(tenantUsage);
+        setAnalytics(tenantAnalytics);
       } catch (usageErr) {
         if (usageErr instanceof ApiError && usageErr.status === 403) {
           setUsage(null);
+          setAnalytics(null);
         } else {
           throw usageErr;
         }
@@ -61,6 +68,7 @@ export const App: React.FC = () => {
     title: string;
     content: string;
     contentType: string;
+    tags?: string[];
     asyncMode?: boolean;
   }) => {
     setSubmitting(true);
@@ -95,8 +103,12 @@ export const App: React.FC = () => {
       const res = await docIntelApi.query(tenantId, payload, activeKey);
       setQueryResult(res);
       try {
-        const updatedUsage = await docIntelApi.getUsage(tenantId, activeKey);
+        const [updatedUsage, updatedAnalytics] = await Promise.all([
+          docIntelApi.getUsage(tenantId, activeKey),
+          docIntelApi.getAnalytics(tenantId, activeKey),
+        ]);
         setUsage(updatedUsage);
+        setAnalytics(updatedAnalytics);
       } catch {
         // Optional when key lacks admin:usage scope
       }
@@ -112,7 +124,7 @@ export const App: React.FC = () => {
       <header className="topbar">
         <div>
           <h1>DocIntel</h1>
-          <p className="subtitle">Multi-Tenant Document Intelligence &amp; Hybrid RAG Platform</p>
+          <p className="subtitle">Multi-Tenant Document Intelligence &amp; Hybrid RAG Platform v2.0</p>
         </div>
         <TenantSelector
           tenantId={tenantId}
@@ -143,6 +155,15 @@ export const App: React.FC = () => {
             searching={searching}
             result={queryResult}
             onQuery={handleQuery}
+          />
+          <AnalyticsPanel
+            dailySeries={analytics?.dailySeries ?? []}
+            topDocuments={(analytics?.topDocuments ?? []).map((d) => ({
+              documentId: d.documentId,
+              title: d.title,
+              citationCount: d.queryHits,
+            }))}
+            cacheHitRatePercent={analytics?.cacheHitRatePercent}
           />
         </div>
       </main>

@@ -13,6 +13,7 @@ vi.mock('../services/docIntelApi', async () => {
       deleteDocument: vi.fn(),
       query: vi.fn(),
       getUsage: vi.fn(),
+      getAnalytics: vi.fn(),
     },
   };
 });
@@ -43,6 +44,14 @@ describe('DocIntel Web App', () => {
       documentCount: 1,
       totalQueries: 0,
       avgQueryLatencyMs: 0,
+    });
+    mockedApi.getAnalytics.mockResolvedValue({
+      tenantSlug: 'tenant-alpha',
+      p50LatencyMs: 6.2,
+      p95LatencyMs: 12.8,
+      cacheHitRatePercent: 50,
+      dailySeries: [],
+      topDocuments: [],
     });
   });
 
