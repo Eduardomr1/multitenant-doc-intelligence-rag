@@ -1,6 +1,7 @@
 using DocIntel.Application.Abstractions;
 using DocIntel.Application.Rag;
 using DocIntel.Infrastructure.Embeddings;
+using DocIntel.Infrastructure.Ingestion;
 using DocIntel.Infrastructure.MultiTenancy;
 using DocIntel.Infrastructure.Persistence;
 using DocIntel.Infrastructure.Services;
@@ -26,6 +27,7 @@ public static class DependencyInjection
         services.AddScoped<MutableTenantContext>();
         services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<MutableTenantContext>());
         services.AddSingleton<ISemanticChunker, SemanticChunker>();
+        services.AddSingleton<IIngestionQueue, ChannelIngestionQueue>();
         services.AddSingleton<DocIntelMetrics>();
 
         var section = configuration.GetSection(EmbeddingOptions.SectionName);

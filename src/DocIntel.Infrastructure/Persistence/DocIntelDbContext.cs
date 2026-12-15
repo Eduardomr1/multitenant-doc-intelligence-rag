@@ -58,6 +58,12 @@ public sealed class DocIntelDbContext : DbContext
             entity.Property(x => x.Title).HasMaxLength(300).IsRequired();
             entity.Property(x => x.ContentType).HasMaxLength(64).IsRequired();
             entity.Property(x => x.RawContent).IsRequired();
+            entity.Property(x => x.Status).HasMaxLength(32).IsRequired();
+            entity.Property(x => x.ContentHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(128);
+            entity.Property(x => x.ErrorMessage).HasMaxLength(1000);
+            entity.HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
+            entity.HasIndex(x => new { x.TenantId, x.ContentHash });
             entity.HasOne(x => x.Tenant)
                 .WithMany(t => t.Documents)
                 .HasForeignKey(x => x.TenantId);
