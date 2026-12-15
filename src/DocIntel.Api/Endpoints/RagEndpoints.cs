@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.Json;
 using DocIntel.Api.Security;
 using DocIntel.Application.Abstractions;
 using DocIntel.Application.Contracts;
@@ -8,6 +10,8 @@ namespace DocIntel.Api.Endpoints;
 
 public static class RagEndpoints
 {
+    private static readonly JsonSerializerOptions SseJsonOptions = new(JsonSerializerDefaults.Web);
+
     public static RouteGroupBuilder MapRagEndpoints(this IEndpointRouteBuilder routes)
     {
         var group = routes.MapGroup("/api/v1")
@@ -49,6 +53,65 @@ public static class RagEndpoints
         .ProducesProblem(StatusCodes.Status409Conflict)
         .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
+        group.MapPost("/documents/upload", async (
+            HttpContext httpContext,
+            IDocumentParser parser,
+            IValidator<IngestDocumentRequest> validator,
+            IRagService ragService,
+            bool? async,
+            CancellationToken ct) =>
+        {
+            if (!httpContext.Request.HasFormContentType)
+            {
+                return Results.BadRequest(new { title = "Expected multipart/form-data request." });
+            }
+
+            var form = await httpContext.Request.ReadFormAsync(ct);
+            var file = form.Files.GetFile("file") ?? form.Files.FirstOrDefault();
+            if (file is null || file.Length == 0)
+            {
+                return Results.BadRequest(new { title = "A non-empty file field is required." });
+            }
+
+            if (file.Length > 2 * 1024 * 1024)
+            {
+                return Results.BadRequest(new { title = "Uploaded file exceeds 2 MB limit." });
+            }
+
+            using var reader = new StreamReader(file.OpenReadStream(), Encoding.UTF8);
+            string content = await reader.ReadToEndAsync(ct);
+
+            string title = form["title"].FirstOrDefault() ?? Path.GetFileNameWithoutExtension(file.FileName);
+            string resolvedType = parser.ResolveContentType(file.FileName, file.ContentType);
+            string? category = form["category"].FirstOrDefault();
+            string? tagsRaw = form["tags"].FirstOrDefault();
+            IReadOnlyList<string>? tags = string.IsNullOrWhiteSpace(tagsRaw)
+                ? null
+                : tagsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+            var ingestRequest = new IngestDocumentRequest(title, content, resolvedType, null, tags, category, file.FileName);
+            await validator.ValidateAndThrowAsync(ingestRequest, ct);
+
+            string? idempotencyKey = httpContext.Request.Headers["Idempotency-Key"].FirstOrDefault();
+            var result = await ragService.IngestDocumentAsync(ingestRequest, idempotencyKey, async ?? false, ct);
+
+            if (result.IsIdempotentReplay)
+            {
+                httpContext.Response.Headers["X-Idempotent-Replay"] = "true";
+                return Results.Ok(result.Document);
+            }
+
+            return result.IsAsyncQueued
+                ? Results.Accepted($"/api/v1/documents/{result.Document.Id}/status", result.Document)
+                : Results.Created($"/api/v1/documents/{result.Document.Id}", result.Document);
+        })
+        .RequireScope(TenantScopes.DocumentsWrite)
+        .DisableAntiforgery()
+        .WithName("UploadDocument")
+        .Produces<DocumentSummaryDto>(StatusCodes.Status201Created)
+        .Produces<DocumentSummaryDto>(StatusCodes.Status202Accepted)
+        .ProducesProblem(StatusCodes.Status400BadRequest);
+
         group.MapGet("/documents/{id:guid}/status", async (
             Guid id,
             IRagService ragService,
@@ -60,22 +123,21 @@ public static class RagEndpoints
         .RequireScope(TenantScopes.DocumentsRead)
         .WithName("GetDocumentStatus")
         .Produces<DocumentStatusDto>(StatusCodes.Status200OK)
-        .Produces(StatusCodes.Status404NotFound)
-        .ProducesProblem(StatusCodes.Status401Unauthorized)
-        .ProducesProblem(StatusCodes.Status403Forbidden);
+        .Produces(StatusCodes.Status404NotFound);
 
         group.MapGet("/documents", async (
+            string? tag,
+            string? contentType,
+            string? search,
             IRagService ragService,
             CancellationToken ct) =>
         {
-            var docs = await ragService.ListDocumentsAsync(ct);
+            var docs = await ragService.ListDocumentsAsync(tag, contentType, search, ct);
             return Results.Ok(docs);
         })
         .RequireScope(TenantScopes.DocumentsRead)
         .WithName("ListDocuments")
-        .Produces<IReadOnlyList<DocumentSummaryDto>>(StatusCodes.Status200OK)
-        .ProducesProblem(StatusCodes.Status401Unauthorized)
-        .ProducesProblem(StatusCodes.Status403Forbidden);
+        .Produces<IReadOnlyList<DocumentSummaryDto>>(StatusCodes.Status200OK);
 
         group.MapDelete("/documents/{id:guid}", async (
             Guid id,
@@ -88,9 +150,7 @@ public static class RagEndpoints
         .RequireScope(TenantScopes.DocumentsWrite)
         .WithName("DeleteDocument")
         .Produces(StatusCodes.Status204NoContent)
-        .Produces(StatusCodes.Status404NotFound)
-        .ProducesProblem(StatusCodes.Status401Unauthorized)
-        .ProducesProblem(StatusCodes.Status403Forbidden);
+        .Produces(StatusCodes.Status404NotFound);
 
         group.MapPost("/query", async (
             QueryRequest request,
@@ -106,9 +166,42 @@ public static class RagEndpoints
         .WithName("QueryDocuments")
         .Produces<QueryResponse>(StatusCodes.Status200OK)
         .ProducesProblem(StatusCodes.Status400BadRequest)
-        .ProducesProblem(StatusCodes.Status401Unauthorized)
-        .ProducesProblem(StatusCodes.Status403Forbidden)
         .ProducesProblem(StatusCodes.Status429TooManyRequests);
+
+        group.MapPost("/query/stream", async (
+            QueryRequest request,
+            HttpContext httpContext,
+            IValidator<QueryRequest> validator,
+            IRagService ragService,
+            CancellationToken ct) =>
+        {
+            await validator.ValidateAndThrowAsync(request, ct);
+            var plan = await ragService.PrepareStreamingQueryAsync(request, ct);
+
+            httpContext.Response.StatusCode = StatusCodes.Status200OK;
+            httpContext.Response.ContentType = "text/event-stream; charset=utf-8";
+            httpContext.Response.Headers.CacheControl = "no-cache";
+
+            await WriteSseEventAsync(httpContext.Response, "citations", plan.Citations, ct);
+
+            var fullAnswer = new StringBuilder();
+            await foreach (var delta in plan.AnswerTokens.WithCancellation(ct))
+            {
+                fullAnswer.Append(delta);
+                await WriteSseEventAsync(httpContext.Response, "delta", new { text = delta }, ct);
+            }
+
+            var (tokensConsumed, latencyMs) = await plan.CompleteAsync(fullAnswer.ToString(), ct);
+            await WriteSseEventAsync(httpContext.Response, "done", new
+            {
+                tokensConsumed,
+                latencyMs,
+                embeddingProvider = plan.EmbeddingProvider,
+                synthesizerProvider = plan.SynthesizerProvider
+            }, ct);
+        })
+        .RequireScope(TenantScopes.QueryRun)
+        .WithName("StreamQueryDocuments");
 
         group.MapGet("/tenants/usage", async (
             IRagService ragService,
@@ -119,9 +212,18 @@ public static class RagEndpoints
         })
         .RequireScope(TenantScopes.AdminUsage)
         .WithName("GetTenantUsage")
-        .Produces<TenantUsageDto>(StatusCodes.Status200OK)
-        .ProducesProblem(StatusCodes.Status401Unauthorized)
-        .ProducesProblem(StatusCodes.Status403Forbidden);
+        .Produces<TenantUsageDto>(StatusCodes.Status200OK);
+
+        group.MapGet("/tenants/analytics", async (
+            IRagService ragService,
+            CancellationToken ct) =>
+        {
+            var analytics = await ragService.GetTenantAnalyticsAsync(ct);
+            return Results.Ok(analytics);
+        })
+        .RequireScope(TenantScopes.AdminUsage)
+        .WithName("GetTenantAnalytics")
+        .Produces<TenantAnalyticsDto>(StatusCodes.Status200OK);
 
         group.MapGet("/audit", async (
             int? page,
@@ -135,9 +237,7 @@ public static class RagEndpoints
         })
         .RequireScope(TenantScopes.AdminUsage)
         .WithName("GetAuditEvents")
-        .Produces<PagedAuditResponse>(StatusCodes.Status200OK)
-        .ProducesProblem(StatusCodes.Status401Unauthorized)
-        .ProducesProblem(StatusCodes.Status403Forbidden);
+        .Produces<PagedAuditResponse>(StatusCodes.Status200OK);
 
         group.MapGet("/auth/whoami", (ITenantContext tenantContext) =>
         {
@@ -149,9 +249,112 @@ public static class RagEndpoints
             return Results.Ok(payload);
         })
         .WithName("WhoAmI")
-        .Produces<WhoAmIDto>(StatusCodes.Status200OK)
-        .ProducesProblem(StatusCodes.Status401Unauthorized);
+        .Produces<WhoAmIDto>(StatusCodes.Status200OK);
+
+        // Multi-turn tenant-isolated chat sessions
+        var sessions = group.MapGroup("/sessions").WithTags("Chat Sessions");
+
+        sessions.MapPost("/", async (
+            CreateSessionRequest request,
+            IChatSessionService chatService,
+            CancellationToken ct) =>
+        {
+            var created = await chatService.CreateSessionAsync(request, ct);
+            return Results.Created($"/api/v1/sessions/{created.Id}", created);
+        })
+        .RequireScope(TenantScopes.QueryRun)
+        .WithName("CreateChatSession");
+
+        sessions.MapGet("/", async (IChatSessionService chatService, CancellationToken ct) =>
+            Results.Ok(await chatService.ListSessionsAsync(ct)))
+        .RequireScope(TenantScopes.QueryRun)
+        .WithName("ListChatSessions");
+
+        sessions.MapGet("/{id:guid}", async (Guid id, IChatSessionService chatService, CancellationToken ct) =>
+        {
+            var detail = await chatService.GetSessionAsync(id, ct);
+            return detail is not null ? Results.Ok(detail) : Results.NotFound();
+        })
+        .RequireScope(TenantScopes.QueryRun)
+        .WithName("GetChatSession");
+
+        sessions.MapPost("/{id:guid}/messages", async (
+            Guid id,
+            SendSessionMessageRequest request,
+            IChatSessionService chatService,
+            CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Message))
+            {
+                return Results.BadRequest(new { title = "Message cannot be empty." });
+            }
+
+            var reply = await chatService.SendMessageAsync(id, request, ct);
+            return reply is not null ? Results.Ok(reply) : Results.NotFound();
+        })
+        .RequireScope(TenantScopes.QueryRun)
+        .WithName("SendChatMessage");
+
+        sessions.MapDelete("/{id:guid}", async (Guid id, IChatSessionService chatService, CancellationToken ct) =>
+        {
+            bool deleted = await chatService.DeleteSessionAsync(id, ct);
+            return deleted ? Results.NoContent() : Results.NotFound();
+        })
+        .RequireScope(TenantScopes.QueryRun)
+        .WithName("DeleteChatSession");
+
+        // Tenant administration endpoints
+        var admin = group.MapGroup("/admin/tenants").WithTags("Tenant Admin");
+
+        admin.MapPost("/", async (
+            CreateTenantAdminRequest request,
+            IValidator<CreateTenantAdminRequest> validator,
+            ITenantAdminService adminService,
+            CancellationToken ct) =>
+        {
+            await validator.ValidateAndThrowAsync(request, ct);
+            try
+            {
+                var created = await adminService.CreateTenantAsync(request, ct);
+                return Results.Created($"/api/v1/admin/tenants/{created.Slug}", created);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Conflict(new { status = 409, title = "Tenant already exists", detail = ex.Message });
+            }
+        })
+        .RequireScope(TenantScopes.AdminUsage)
+        .WithName("AdminCreateTenant");
+
+        admin.MapPatch("/{slug}/quota", async (
+            string slug,
+            UpdateTenantQuotaRequest request,
+            IValidator<UpdateTenantQuotaRequest> validator,
+            ITenantAdminService adminService,
+            CancellationToken ct) =>
+        {
+            await validator.ValidateAndThrowAsync(request, ct);
+            var updated = await adminService.UpdateQuotaAsync(slug, request, ct);
+            return updated is not null ? Results.Ok(updated) : Results.NotFound();
+        })
+        .RequireScope(TenantScopes.AdminUsage)
+        .WithName("AdminUpdateTenantQuota");
+
+        admin.MapGet("/export.csv", async (ITenantAdminService adminService, CancellationToken ct) =>
+        {
+            string csv = await adminService.ExportUsageCsvAsync(ct);
+            return Results.Text(csv, "text/csv; charset=utf-8");
+        })
+        .RequireScope(TenantScopes.AdminUsage)
+        .WithName("AdminExportUsageCsv");
 
         return group;
+    }
+
+    private static async Task WriteSseEventAsync(HttpResponse response, string eventName, object payload, CancellationToken ct)
+    {
+        string json = JsonSerializer.Serialize(payload, SseJsonOptions);
+        await response.WriteAsync($"event: {eventName}\ndata: {json}\n\n", ct);
+        await response.Body.FlushAsync(ct);
     }
 }
