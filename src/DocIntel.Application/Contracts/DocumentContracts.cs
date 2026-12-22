@@ -7,7 +7,8 @@ public sealed record IngestDocumentRequest(
     string? MetadataJson = null,
     IReadOnlyList<string>? Tags = null,
     string? Category = null,
-    string? SourceUri = null);
+    string? SourceUri = null,
+    bool RedactPii = false);
 
 public sealed record DocumentSummaryDto(
     Guid Id,
@@ -19,7 +20,9 @@ public sealed record DocumentSummaryDto(
     string Status = "Indexed",
     DateTimeOffset? ProcessedAt = null,
     IReadOnlyList<string>? Tags = null,
-    string? Category = null);
+    string? Category = null,
+    int Version = 1,
+    int PiiRedactedCount = 0);
 
 public sealed record IngestDocumentResult(
     DocumentSummaryDto Document,
@@ -60,7 +63,9 @@ public sealed record QueryResponse(
     IReadOnlyList<CitationDto> Citations,
     int TokensConsumed,
     double LatencyMs,
-    string EmbeddingProvider);
+    string EmbeddingProvider,
+    double GroundingScore = 1.0,
+    IReadOnlyList<string>? ExpandedTerms = null);
 
 public sealed record StreamingQueryPlan(
     IReadOnlyList<CitationDto> Citations,
