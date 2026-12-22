@@ -23,7 +23,7 @@ services:
       - /bin/bash
       - -c
       - |
-        for f in /scripts/01_schema.sql /scripts/02_indexes_and_views.sql /scripts/03_seed_data.sql /scripts/04_security_and_audit.sql /scripts/05_async_ingestion.sql /scripts/06_metadata_and_chat_sessions.sql; do
+        for f in /scripts/01_schema.sql /scripts/02_indexes_and_views.sql /scripts/03_seed_data.sql /scripts/04_security_and_audit.sql /scripts/05_async_ingestion.sql /scripts/06_metadata_and_chat_sessions.sql /scripts/07_governance_webhooks_and_versions.sql; do
           echo "Running $$f..."
           /opt/mssql-tools/bin/sqlcmd -S sqlserver,1433 -U sa -P "DocIntel_Strong_Password_2026!" -I -b -i "$$f" || exit 1
         done

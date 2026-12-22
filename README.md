@@ -1,4 +1,4 @@
-# DocIntel v2.0 — Multi-Tenant Document Intelligence & Hybrid RAG Platform
+# DocIntel v3.0 — Multi-Tenant Document Intelligence, Governance & Hybrid RAG Platform
 
 [![CI](https://github.com/Eduardomr1/multitenant-doc-intelligence-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/Eduardomr1/multitenant-doc-intelligence-rag/actions/workflows/ci.yml)
 ![.NET 9](https://img.shields.io/badge/.NET-9.0-512BD4?logo=dotnet)
@@ -54,6 +54,8 @@ flowchart LR
 - **Strict Multi-Tenant Isolation & Scoped API Keys:** Constant-time SHA-256 verification against `dbo.TenantApiKeys` with RBAC scopes (`documents:read`, `documents:write`, `query:run`, `admin:usage`), anti-spoofing cross-header checks (`403 Forbidden`), immutable `dbo.AuditEvents`, and EF Core Global Query Filters across `Documents`, `DocumentChunks`, `QueryLogs`, `TenantApiKeys`, `AuditEvents`, `ChatSessions`, and `ChatMessages`.
 - **Async Background Ingestion & Idempotency:** Supports `Idempotency-Key` replay (`200 OK` + `X-Idempotent-Replay: true` without double-charging tokens), SHA-256 content deduplication (`409 Conflict` per tenant), `?async=true` background processing via `System.Threading.Channels` (`202 Accepted` + `GET /api/v1/documents/{id}/status`), and multi-format parsing (Markdown headings, RFC 4180 CSV/TSV, JSON, plain text).
 - **Hybrid Retrieval v2, Reranking & Evaluation:** Configurable RRF weights (`vectorWeight`, `bm25Weight`), tag/document pre-filtering, deterministic `HeuristicReranker`, O(1) generation-invalidated `InMemoryTenantCache`, SSE streaming synthesis (`POST /api/v1/query/stream`), and a 25-query deterministic Golden Dataset enforcing `Recall@5 >= 0.85`, `MRR >= 0.75`, and `NDCG@5 >= 0.75` in CI.
+- **Governance, PII Redaction & Prompt Safety:** Deterministic `[GeneratedRegex]` + Luhn-verified PII redaction (`Email`, `SSN`, `Credit Card`, `Phone`, `IPv4`, `JWT/Secret`) available as dry-run (`POST /api/v1/governance/scan-pii`) or automatic pre-index sanitization (`redactPii: true`), prompt injection & cross-tenant exfiltration guardrails (`422 Unprocessable Entity` + audit event), immutable document versioning (`PUT /api/v1/documents/{id}` & `/versions`), self-service API key rotation (`/api/v1/keys`), and HMAC-SHA256 timestamped outbound webhooks (`/api/v1/webhooks` with `X-DocIntel-Signature`).
+- **Retrieval Intelligence v3:** Deterministic acronym & domain synonym query expansion (`DomainQueryExpander`: `k8s`, `mtls`, `rbac`, `pii`, `sla`, `soc2`, etc.) plus post-synthesis lexical grounding verification (`CitationVerifier` returning `groundingScore` on every query response).
 - **Resilience & Observability:** Partitioned sliding-window rate limiting per tenant, exponential-backoff retries with automatic local fallback in `HttpEmbeddingProvider` and `HttpAnswerSynthesizer`, `X-Correlation-Id`, OpenTelemetry tracing (`DocIntel.Rag.Tracing`), Prometheus `/metrics`, Grafana dashboard (`deploy/observability/`), and k6 multi-tenant load testing (`perf/load-test.js`).
 
 ---
@@ -69,6 +71,11 @@ Seeded dev API keys: `di_alpha_full_dev_key_2026`, `di_alpha_read_dev_key_2026` 
 | `GET` | `/api/v1/documents` | `documents:read` | List tenant documents with `?tag=`, `?contentType=`, and `?search=` filters |
 | `GET` | `/api/v1/documents/{id}/status` | `documents:read` | Poll tenant-isolated ingestion status (`Pending` → `Processing` → `Indexed` / `Failed`) |
 | `DELETE` | `/api/v1/documents/{id}` | `documents:write` | Delete a tenant-owned document, cascade chunks, and invalidate tenant cache |
+| `PUT` | `/api/v1/documents/{id}` | `documents:write` | Update document content, archive snapshot (`DocumentVersions`), bump version, and re-index |
+| `GET` | `/api/v1/documents/{id}/versions` | `documents:read` | Inspect immutable version history for a tenant-owned document |
+| `POST` | `/api/v1/governance/scan-pii` | `documents:read` | Dry-run PII & secret scanner returning category counts and redacted preview |
+| `GET/POST/DELETE` | `/api/v1/keys` | `admin:usage` | Self-service API key lifecycle (`POST /{id}/rotate` revokes old key atomically) |
+| `GET/POST/DELETE` | `/api/v1/webhooks` | `admin:usage` | Register and manage HMAC-SHA256 signed outbound tenant webhooks |
 | `POST` | `/api/v1/query` | `query:run` | Hybrid BM25 + vector RRF + reranker search with verifiable citations |
 | `POST` | `/api/v1/query/stream` | `query:run` | Server-Sent Events (`citations`, `delta`, `done`) streaming RAG query |
 | `POST/GET/DELETE` | `/api/v1/sessions` | `query:run` | Multi-turn tenant-isolated chat sessions and message history (`POST /{id}/messages`) |
@@ -87,6 +94,8 @@ Seeded dev API keys: `di_alpha_full_dev_key_2026`, `di_alpha_read_dev_key_2026` 
 - [ADR-002: Hybrid BM25 + Vector Retrieval with Reciprocal Rank Fusion](docs/adr/002-hybrid-rrf-retrieval.md)
 - [ADR-003: Deterministic Local Embeddings for Development and CI](docs/adr/003-deterministic-local-embeddings.md)
 - [ADR-004: Tenant-Partitioned Cache with O(1) Generation Invalidation](docs/adr/004-tenant-partitioned-cache.md)
+- [ADR-005: Deterministic Luhn-Verified PII Redaction & Prompt Safety Guardrails](docs/adr/005-pii-redaction-and-prompt-safety.md)
+- [ADR-006: HMAC-SHA256 Signed Outbound Webhooks & Atomic API Key Rotation](docs/adr/006-hmac-webhooks-and-key-rotation.md)
 
 ---
 
@@ -101,6 +110,7 @@ sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\03_seed_data.sql -I -b
 sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\04_security_and_audit.sql -I -b
 sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\05_async_ingestion.sql -I -b
 sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\06_metadata_and_chat_sessions.sql -I -b
+sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\07_governance_webhooks_and_versions.sql -I -b
 ```
 
 ### 2. Backend (.NET 9)

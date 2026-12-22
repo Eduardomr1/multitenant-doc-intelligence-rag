@@ -79,7 +79,7 @@ jobs:
               done
               for pass in 1 2; do
                 echo "=== SQL Idempotency Pass $pass ==="
-                for f in /scripts/01_schema.sql /scripts/02_indexes_and_views.sql /scripts/03_seed_data.sql /scripts/04_security_and_audit.sql /scripts/05_async_ingestion.sql /scripts/06_metadata_and_chat_sessions.sql; do
+                for f in /scripts/01_schema.sql /scripts/02_indexes_and_views.sql /scripts/03_seed_data.sql /scripts/04_security_and_audit.sql /scripts/05_async_ingestion.sql /scripts/06_metadata_and_chat_sessions.sql /scripts/07_governance_webhooks_and_versions.sql; do
                   echo "Executing $f"
                   /opt/mssql-tools18/bin/sqlcmd -S 127.0.0.1,1433 -U sa -P "DocIntel_CI_Password_2026!" -C -I -b -i "$f"
                 done
