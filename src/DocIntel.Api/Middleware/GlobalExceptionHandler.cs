@@ -68,6 +68,28 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
                 await httpContext.Response.WriteAsJsonAsync(dupProblem, cancellationToken);
                 return true;
 
+            case UnsafePromptException unsafeEx:
+                _logger.LogWarning(
+                    "Unsafe prompt blocked for tenant {TenantSlug}: rules={Rules}",
+                    unsafeEx.TenantSlug,
+                    string.Join(",", unsafeEx.MatchedRules));
+
+                httpContext.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+                var unsafeProblem = new ProblemDetails
+                {
+                    Status = StatusCodes.Status422UnprocessableEntity,
+                    Title = "Query blocked by prompt safety policy",
+                    Detail = unsafeEx.Message,
+                    Type = "https://httpstatuses.com/422",
+                    Instance = httpContext.Request.Path
+                };
+                unsafeProblem.Extensions["tenantSlug"] = unsafeEx.TenantSlug;
+                unsafeProblem.Extensions["matchedRules"] = unsafeEx.MatchedRules;
+                unsafeProblem.Extensions["riskScore"] = unsafeEx.RiskScore;
+
+                await httpContext.Response.WriteAsJsonAsync(unsafeProblem, cancellationToken);
+                return true;
+
             case ValidationException valEx:
                 httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
                 var errors = valEx.Errors

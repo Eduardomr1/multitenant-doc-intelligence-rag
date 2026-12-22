@@ -152,6 +152,38 @@ public static class RagEndpoints
         .Produces(StatusCodes.Status204NoContent)
         .Produces(StatusCodes.Status404NotFound);
 
+        group.MapPut("/documents/{id:guid}", async (
+            Guid id,
+            UpdateDocumentRequest request,
+            IRagService ragService,
+            CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Title) || string.IsNullOrWhiteSpace(request.Content))
+            {
+                return Results.BadRequest(new { title = "Title and Content are required." });
+            }
+
+            var updated = await ragService.UpdateDocumentAsync(id, request, ct);
+            return updated is not null ? Results.Ok(updated) : Results.NotFound();
+        })
+        .RequireScope(TenantScopes.DocumentsWrite)
+        .WithName("UpdateDocument")
+        .Produces<DocumentSummaryDto>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status404NotFound);
+
+        group.MapGet("/documents/{id:guid}/versions", async (
+            Guid id,
+            IRagService ragService,
+            CancellationToken ct) =>
+        {
+            var versions = await ragService.GetDocumentVersionsAsync(id, ct);
+            return versions is not null ? Results.Ok(versions) : Results.NotFound();
+        })
+        .RequireScope(TenantScopes.DocumentsRead)
+        .WithName("GetDocumentVersions")
+        .Produces<IReadOnlyList<DocumentVersionDto>>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status404NotFound);
+
         group.MapPost("/query", async (
             QueryRequest request,
             IValidator<QueryRequest> validator,
@@ -347,6 +379,91 @@ public static class RagEndpoints
         })
         .RequireScope(TenantScopes.AdminUsage)
         .WithName("AdminExportUsageCsv");
+
+        // Self-service tenant API key lifecycle
+        var keys = group.MapGroup("/keys").WithTags("API Keys");
+
+        keys.MapGet("/", async (IApiKeyManagementService keyService, CancellationToken ct) =>
+            Results.Ok(await keyService.ListKeysAsync(ct)))
+        .RequireScope(TenantScopes.AdminUsage)
+        .WithName("ListApiKeys");
+
+        keys.MapPost("/", async (CreateApiKeyRequest request, IApiKeyManagementService keyService, CancellationToken ct) =>
+        {
+            try
+            {
+                var created = await keyService.CreateKeyAsync(request, ct);
+                return Results.Created($"/api/v1/keys/{created.Key.Id}", created);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { status = 400, title = "Invalid API key request", detail = ex.Message });
+            }
+        })
+        .RequireScope(TenantScopes.AdminUsage)
+        .WithName("CreateApiKey");
+
+        keys.MapPost("/{id:guid}/rotate", async (Guid id, IApiKeyManagementService keyService, CancellationToken ct) =>
+        {
+            var rotated = await keyService.RotateKeyAsync(id, ct);
+            return rotated is not null ? Results.Ok(rotated) : Results.NotFound();
+        })
+        .RequireScope(TenantScopes.AdminUsage)
+        .WithName("RotateApiKey");
+
+        keys.MapDelete("/{id:guid}", async (Guid id, IApiKeyManagementService keyService, CancellationToken ct) =>
+        {
+            bool revoked = await keyService.RevokeKeyAsync(id, ct);
+            return revoked ? Results.NoContent() : Results.NotFound();
+        })
+        .RequireScope(TenantScopes.AdminUsage)
+        .WithName("RevokeApiKey");
+
+        // Tenant outbound webhooks
+        var webhooks = group.MapGroup("/webhooks").WithTags("Webhooks");
+
+        webhooks.MapGet("/", async (IWebhookService webhookService, CancellationToken ct) =>
+            Results.Ok(await webhookService.ListWebhooksAsync(ct)))
+        .RequireScope(TenantScopes.AdminUsage)
+        .WithName("ListWebhooks");
+
+        webhooks.MapPost("/", async (CreateWebhookRequest request, IWebhookService webhookService, CancellationToken ct) =>
+        {
+            try
+            {
+                var created = await webhookService.CreateWebhookAsync(request, ct);
+                return Results.Created($"/api/v1/webhooks/{created.Webhook.Id}", created);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { status = 400, title = "Invalid webhook request", detail = ex.Message });
+            }
+        })
+        .RequireScope(TenantScopes.AdminUsage)
+        .WithName("CreateWebhook");
+
+        webhooks.MapDelete("/{id:guid}", async (Guid id, IWebhookService webhookService, CancellationToken ct) =>
+        {
+            bool deleted = await webhookService.DeleteWebhookAsync(id, ct);
+            return deleted ? Results.NoContent() : Results.NotFound();
+        })
+        .RequireScope(TenantScopes.AdminUsage)
+        .WithName("DeleteWebhook");
+
+        // Governance PII dry-run scanner
+        group.MapPost("/governance/scan-pii", (PiiScanRequest request, IPiiRedactor redactor) =>
+        {
+            var res = redactor.Redact(request.Text ?? string.Empty);
+            var dto = new PiiScanResponse(
+                res.HadRedactions,
+                res.TotalRedactions,
+                res.Findings.Select(f => new PiiCategoryCountDto(f.Category, f.Count)).ToList(),
+                res.RedactedText);
+            return Results.Ok(dto);
+        })
+        .RequireScope(TenantScopes.DocumentsRead)
+        .WithTags("Governance")
+        .WithName("ScanPii");
 
         return group;
     }
