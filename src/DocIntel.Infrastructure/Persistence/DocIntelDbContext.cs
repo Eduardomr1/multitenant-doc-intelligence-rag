@@ -20,9 +20,11 @@ public sealed class DocIntelDbContext : DbContext
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<DocumentChunk> DocumentChunks => Set<DocumentChunk>();
+    public DbSet<DocumentVersion> DocumentVersions => Set<DocumentVersion>();
     public DbSet<QueryLog> QueryLogs => Set<QueryLog>();
     public DbSet<ChatSession> ChatSessions => Set<ChatSession>();
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
+    public DbSet<TenantWebhook> TenantWebhooks => Set<TenantWebhook>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -124,6 +126,30 @@ public sealed class DocIntelDbContext : DbContext
                 .WithMany(s => s.Messages)
                 .HasForeignKey(x => x.SessionId)
                 .OnDelete(DeleteBehavior.Cascade);
+            entity.HasQueryFilter(x => _tenantContext.IsResolved && x.TenantId == _tenantContext.TenantId);
+        });
+
+        modelBuilder.Entity<DocumentVersion>(entity =>
+        {
+            entity.ToTable("DocumentVersions");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.ContentHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.ChangeSummary).HasMaxLength(300);
+            entity.HasIndex(x => new { x.DocumentId, x.VersionNumber }).IsUnique();
+            entity.HasOne(x => x.Document)
+                .WithMany(d => d.Versions)
+                .HasForeignKey(x => x.DocumentId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasQueryFilter(x => _tenantContext.IsResolved && x.TenantId == _tenantContext.TenantId);
+        });
+
+        modelBuilder.Entity<TenantWebhook>(entity =>
+        {
+            entity.ToTable("TenantWebhooks");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Url).HasMaxLength(500).IsRequired();
+            entity.Property(x => x.Secret).HasMaxLength(128).IsRequired();
+            entity.Property(x => x.EventsCsv).HasMaxLength(400).IsRequired();
             entity.HasQueryFilter(x => _tenantContext.IsResolved && x.TenantId == _tenantContext.TenantId);
         });
     }

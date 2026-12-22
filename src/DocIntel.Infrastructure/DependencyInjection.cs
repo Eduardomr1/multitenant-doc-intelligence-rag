@@ -1,6 +1,7 @@
 using DocIntel.Application.Abstractions;
 using DocIntel.Application.Parsers;
 using DocIntel.Application.Rag;
+using DocIntel.Application.Security;
 using DocIntel.Infrastructure.Caching;
 using DocIntel.Infrastructure.Embeddings;
 using DocIntel.Infrastructure.Ingestion;
@@ -30,10 +31,13 @@ public static class DependencyInjection
         services.AddScoped<MutableTenantContext>();
         services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<MutableTenantContext>());
         services.AddSingleton<IDocumentParser>(_ => new CompositeDocumentParser());
+        services.AddSingleton<IPiiRedactor, RegexPiiRedactor>();
         services.AddSingleton<ISemanticChunker, SemanticChunker>();
+        services.AddSingleton<IQueryExpander, DomainQueryExpander>();
         services.AddSingleton<IReranker, HeuristicReranker>();
         services.AddSingleton<ITenantCache, InMemoryTenantCache>();
         services.AddSingleton<IIngestionQueue, ChannelIngestionQueue>();
+        services.AddSingleton<HttpClient>();
         services.AddSingleton<DocIntelMetrics>();
 
         var embSection = configuration.GetSection(EmbeddingOptions.SectionName);
@@ -50,7 +54,6 @@ public static class DependencyInjection
         if (string.Equals(embOptions.Provider, "OpenAI", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(embOptions.Provider, "Gemini", StringComparison.OrdinalIgnoreCase))
         {
-            services.AddSingleton<HttpClient>();
             services.AddSingleton<IEmbeddingProvider, HttpEmbeddingProvider>();
         }
         else
@@ -80,6 +83,8 @@ public static class DependencyInjection
         }
 
         services.AddScoped<IAuditLogger, AuditLogger>();
+        services.AddScoped<IApiKeyManagementService, ApiKeyManagementService>();
+        services.AddScoped<IWebhookService, WebhookService>();
         services.AddScoped<IRagService, RagService>();
         services.AddScoped<IChatSessionService, ChatSessionService>();
         services.AddScoped<ITenantAdminService, TenantAdminService>();

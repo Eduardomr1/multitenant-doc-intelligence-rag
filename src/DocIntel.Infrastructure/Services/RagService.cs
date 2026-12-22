@@ -5,6 +5,7 @@ using Dapper;
 using DocIntel.Application.Abstractions;
 using DocIntel.Application.Contracts;
 using DocIntel.Application.Rag;
+using DocIntel.Application.Security;
 using DocIntel.Domain.Entities;
 using DocIntel.Domain.Exceptions;
 using DocIntel.Infrastructure.Persistence;
@@ -18,12 +19,15 @@ public sealed class RagService : IRagService
     private readonly DocIntelDbContext _db;
     private readonly ITenantContext _tenantContext;
     private readonly IDocumentParser _documentParser;
+    private readonly IPiiRedactor _piiRedactor;
     private readonly ISemanticChunker _chunker;
     private readonly IEmbeddingProvider _embeddingProvider;
+    private readonly IQueryExpander _queryExpander;
     private readonly IReranker _reranker;
     private readonly IAnswerSynthesizer _synthesizer;
     private readonly ITenantCache _tenantCache;
     private readonly IIngestionQueue _ingestionQueue;
+    private readonly IWebhookService _webhookService;
     private readonly DocIntelMetrics _metrics;
     private readonly IAuditLogger _auditLogger;
 
@@ -31,24 +35,30 @@ public sealed class RagService : IRagService
         DocIntelDbContext db,
         ITenantContext tenantContext,
         IDocumentParser documentParser,
+        IPiiRedactor piiRedactor,
         ISemanticChunker chunker,
         IEmbeddingProvider embeddingProvider,
+        IQueryExpander queryExpander,
         IReranker reranker,
         IAnswerSynthesizer synthesizer,
         ITenantCache tenantCache,
         IIngestionQueue ingestionQueue,
+        IWebhookService webhookService,
         DocIntelMetrics metrics,
         IAuditLogger auditLogger)
     {
         _db = db;
         _tenantContext = tenantContext;
         _documentParser = documentParser;
+        _piiRedactor = piiRedactor;
         _chunker = chunker;
         _embeddingProvider = embeddingProvider;
+        _queryExpander = queryExpander;
         _reranker = reranker;
         _synthesizer = synthesizer;
         _tenantCache = tenantCache;
         _ingestionQueue = ingestionQueue;
+        _webhookService = webhookService;
         _metrics = metrics;
         _auditLogger = auditLogger;
     }
@@ -78,7 +88,18 @@ public sealed class RagService : IRagService
             }
         }
 
-        string contentHash = ContentHasher.ComputeSha256Hex(request.ContentType, request.Content);
+        string effectiveContent = request.Content;
+        int piiRedactedCount = 0;
+        IReadOnlyList<PiiFinding> piiFindings = Array.Empty<PiiFinding>();
+        if (request.RedactPii)
+        {
+            var redaction = _piiRedactor.Redact(request.Content);
+            effectiveContent = redaction.RedactedText;
+            piiRedactedCount = redaction.TotalRedactions;
+            piiFindings = redaction.Findings;
+        }
+
+        string contentHash = ContentHasher.ComputeSha256Hex(request.ContentType, effectiveContent);
         var duplicate = await _db.Documents
             .AsNoTracking()
             .FirstOrDefaultAsync(
@@ -97,7 +118,7 @@ public sealed class RagService : IRagService
             throw new DuplicateDocumentException(_tenantContext.TenantSlug, duplicate.Id, contentHash);
         }
 
-        var parsed = _documentParser.Parse(request.Content, request.ContentType);
+        var parsed = _documentParser.Parse(effectiveContent, request.ContentType);
         var chunks = _chunker.Chunk(parsed.NormalizedText, "text/plain");
         int totalTokens = Math.Max(1, chunks.Sum(c => c.TokenCount));
 
@@ -115,9 +136,11 @@ public sealed class RagService : IRagService
                 TenantId = tenant.Id,
                 Title = request.Title.Trim(),
                 ContentType = request.ContentType,
-                RawContent = request.Content,
+                RawContent = effectiveContent,
                 TokenCount = totalTokens,
                 ChunkCount = 0,
+                Version = 1,
+                PiiRedactedCount = piiRedactedCount,
                 Status = DocumentStatuses.Pending,
                 ContentHash = contentHash,
                 IdempotencyKey = normalizedKey,
@@ -137,7 +160,7 @@ public sealed class RagService : IRagService
                 "document.enqueued",
                 "Success",
                 pendingDoc.Id.ToString(),
-                new { pendingDoc.Title, pendingDoc.ContentType, pendingDoc.TokenCount },
+                new { pendingDoc.Title, pendingDoc.ContentType, pendingDoc.TokenCount, PiiRedactedCount = piiRedactedCount },
                 cancellationToken);
 
             await _ingestionQueue.EnqueueAsync(
@@ -158,9 +181,11 @@ public sealed class RagService : IRagService
             TenantId = tenant.Id,
             Title = request.Title.Trim(),
             ContentType = request.ContentType,
-            RawContent = request.Content,
+            RawContent = effectiveContent,
             TokenCount = totalTokens,
             ChunkCount = chunks.Count,
+            Version = 1,
+            PiiRedactedCount = piiRedactedCount,
             Status = DocumentStatuses.Indexed,
             ContentHash = contentHash,
             IdempotencyKey = normalizedKey,
@@ -173,10 +198,23 @@ public sealed class RagService : IRagService
         };
 
         var chunkEntities = await BuildChunkEntitiesAsync(tenant.Id, document.Id, chunks, cancellationToken);
+        var initialVersion = new DocumentVersion
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenant.Id,
+            DocumentId = document.Id,
+            VersionNumber = 1,
+            ContentHash = contentHash,
+            TokenCount = totalTokens,
+            ChunkCount = chunks.Count,
+            ChangeSummary = "Initial ingestion",
+            CreatedAt = now
+        };
 
         tenant.MonthlyTokensUsed += totalTokens;
         _db.Documents.Add(document);
         _db.DocumentChunks.AddRange(chunkEntities);
+        _db.DocumentVersions.Add(initialVersion);
         await _db.SaveChangesAsync(cancellationToken);
 
         _tenantCache.InvalidateTenant(tenant.Id);
@@ -185,10 +223,139 @@ public sealed class RagService : IRagService
             "document.ingested",
             "Success",
             document.Id.ToString(),
-            new { document.Title, document.ContentType, document.ChunkCount, document.TokenCount },
+            new { document.Title, document.ContentType, document.ChunkCount, document.TokenCount, PiiRedactedCount = piiRedactedCount },
+            cancellationToken);
+
+        if (piiRedactedCount > 0)
+        {
+            await _auditLogger.RecordAsync(
+                "pii.redacted",
+                "Success",
+                document.Id.ToString(),
+                new { TotalRedactions = piiRedactedCount, Findings = piiFindings },
+                cancellationToken);
+            await _webhookService.DispatchEventAsync(
+                "pii.redacted",
+                new { documentId = document.Id, totalRedactions = piiRedactedCount, findings = piiFindings },
+                cancellationToken);
+        }
+
+        await _webhookService.DispatchEventAsync(
+            "document.indexed",
+            new { documentId = document.Id, title = document.Title, version = document.Version, chunkCount = document.ChunkCount },
             cancellationToken);
 
         return new IngestDocumentResult(MapSummary(document), IsIdempotentReplay: false, IsAsyncQueued: false);
+    }
+
+    public async Task<DocumentSummaryDto?> UpdateDocumentAsync(
+        Guid documentId,
+        UpdateDocumentRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureTenantResolved();
+
+        var doc = await _db.Documents.FirstOrDefaultAsync(d => d.Id == documentId, cancellationToken);
+        if (doc is null)
+        {
+            return null;
+        }
+
+        string effectiveContent = request.Content;
+        int piiRedactedCount = 0;
+        if (request.RedactPii)
+        {
+            var redaction = _piiRedactor.Redact(request.Content);
+            effectiveContent = redaction.RedactedText;
+            piiRedactedCount = redaction.TotalRedactions;
+        }
+
+        var parsed = _documentParser.Parse(effectiveContent, request.ContentType);
+        var chunks = _chunker.Chunk(parsed.NormalizedText, "text/plain");
+        int totalTokens = Math.Max(1, chunks.Sum(c => c.TokenCount));
+
+        var tenant = await EnsureQuotaAvailableAsync(totalTokens, cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        string contentHash = ContentHasher.ComputeSha256Hex(request.ContentType, effectiveContent);
+
+        var oldChunks = await _db.DocumentChunks.Where(c => c.DocumentId == doc.Id).ToListAsync(cancellationToken);
+        if (oldChunks.Count > 0)
+        {
+            _db.DocumentChunks.RemoveRange(oldChunks);
+        }
+
+        var newChunks = await BuildChunkEntitiesAsync(doc.TenantId, doc.Id, chunks, cancellationToken);
+        _db.DocumentChunks.AddRange(newChunks);
+
+        doc.Title = request.Title.Trim();
+        doc.ContentType = request.ContentType;
+        doc.RawContent = effectiveContent;
+        doc.ContentHash = contentHash;
+        doc.TokenCount = totalTokens;
+        doc.ChunkCount = newChunks.Count;
+        doc.Version += 1;
+        doc.PiiRedactedCount += piiRedactedCount;
+        doc.Status = DocumentStatuses.Indexed;
+        doc.ErrorMessage = null;
+        doc.ProcessedAt = now;
+
+        tenant.MonthlyTokensUsed += totalTokens;
+
+        _db.DocumentVersions.Add(new DocumentVersion
+        {
+            Id = Guid.NewGuid(),
+            TenantId = doc.TenantId,
+            DocumentId = doc.Id,
+            VersionNumber = doc.Version,
+            ContentHash = contentHash,
+            TokenCount = totalTokens,
+            ChunkCount = newChunks.Count,
+            ChangeSummary = string.IsNullOrWhiteSpace(request.ChangeSummary)
+                ? $"Updated to v{doc.Version}"
+                : request.ChangeSummary.Trim(),
+            CreatedAt = now
+        });
+
+        await _db.SaveChangesAsync(cancellationToken);
+        _tenantCache.InvalidateTenant(doc.TenantId);
+        _metrics.RecordIngestion(tenant.Slug, totalTokens);
+
+        await _auditLogger.RecordAsync(
+            "document.updated",
+            "Success",
+            doc.Id.ToString(),
+            new { doc.Title, doc.Version, doc.ChunkCount, doc.TokenCount },
+            cancellationToken);
+
+        return MapSummary(doc);
+    }
+
+    public async Task<IReadOnlyList<DocumentVersionDto>?> GetDocumentVersionsAsync(
+        Guid documentId,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureTenantResolved();
+
+        bool exists = await _db.Documents.AsNoTracking().AnyAsync(d => d.Id == documentId, cancellationToken);
+        if (!exists)
+        {
+            return null;
+        }
+
+        var versions = await _db.DocumentVersions
+            .AsNoTracking()
+            .Where(v => v.DocumentId == documentId)
+            .Select(v => new DocumentVersionDto(
+                v.Id,
+                v.VersionNumber,
+                v.ContentHash,
+                v.TokenCount,
+                v.ChunkCount,
+                v.ChangeSummary,
+                v.CreatedAt))
+            .ToListAsync(cancellationToken);
+
+        return versions.OrderByDescending(v => v.VersionNumber).ToList();
     }
 
     public async Task<DocumentStatusDto?> GetDocumentStatusAsync(
@@ -248,6 +415,25 @@ public sealed class RagService : IRagService
             doc.ErrorMessage = null;
             doc.ProcessedAt = DateTimeOffset.UtcNow;
 
+            bool hasVersion = await _db.DocumentVersions.AnyAsync(
+                v => v.DocumentId == doc.Id && v.VersionNumber == doc.Version,
+                cancellationToken);
+            if (!hasVersion)
+            {
+                _db.DocumentVersions.Add(new DocumentVersion
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = doc.TenantId,
+                    DocumentId = doc.Id,
+                    VersionNumber = doc.Version,
+                    ContentHash = doc.ContentHash,
+                    TokenCount = doc.TokenCount,
+                    ChunkCount = chunkEntities.Count,
+                    ChangeSummary = "Async background indexing",
+                    CreatedAt = doc.ProcessedAt.Value
+                });
+            }
+
             await _db.SaveChangesAsync(cancellationToken);
 
             _tenantCache.InvalidateTenant(doc.TenantId);
@@ -257,6 +443,10 @@ public sealed class RagService : IRagService
                 "Success",
                 doc.Id.ToString(),
                 new { doc.Title, doc.ChunkCount, doc.TokenCount },
+                cancellationToken);
+            await _webhookService.DispatchEventAsync(
+                "document.indexed",
+                new { documentId = doc.Id, title = doc.Title, version = doc.Version, chunkCount = doc.ChunkCount },
                 cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -303,7 +493,9 @@ public sealed class RagService : IRagService
                 d.Status,
                 d.ProcessedAt,
                 d.TagsJson,
-                d.Category
+                d.Category,
+                d.Version,
+                d.PiiRedactedCount
             })
             .ToListAsync(cancellationToken);
 
@@ -321,7 +513,9 @@ public sealed class RagService : IRagService
                 r.Status,
                 r.ProcessedAt,
                 DeserializeTags(r.TagsJson),
-                r.Category))
+                r.Category,
+                r.Version,
+                r.PiiRedactedCount))
             .Where(d =>
                 (normalizedTag is null || (d.Tags is not null && d.Tags.Any(t => string.Equals(t, normalizedTag, StringComparison.OrdinalIgnoreCase)))) &&
                 (normalizedSearch is null || d.Title.Contains(normalizedSearch, StringComparison.OrdinalIgnoreCase) || (d.Category is not null && d.Category.Contains(normalizedSearch, StringComparison.OrdinalIgnoreCase))))
@@ -365,10 +559,17 @@ public sealed class RagService : IRagService
         activity?.SetTag("tenant.slug", _tenantContext.TenantSlug);
         var sw = Stopwatch.StartNew();
 
+        await EnforcePromptSafetyAsync(request.Query, cancellationToken);
+
         int queryTokens = Math.Max(1, TextTokenizer.CountTokens(request.Query));
         var tenant = await EnsureQuotaAvailableAsync(queryTokens, cancellationToken);
 
-        var citations = await RetrieveCitationsAsync(tenant.Id, tenant.Slug, request, cancellationToken);
+        var expanded = _queryExpander.Expand(request.Query);
+        var retrievalRequest = expanded.AddedTerms.Count > 0
+            ? request with { Query = expanded.ExpandedText }
+            : request;
+
+        var citations = await RetrieveCitationsAsync(tenant.Id, tenant.Slug, retrievalRequest, cancellationToken);
 
         string answer;
         using (DocIntelTracing.Source.StartActivity("rag.synthesize"))
@@ -376,6 +577,7 @@ public sealed class RagService : IRagService
             answer = await _synthesizer.SynthesizeAsync(request.Query, citations, cancellationToken);
         }
 
+        var verification = CitationVerifier.Verify(answer, citations);
         int responseTokens = Math.Max(1, TextTokenizer.CountTokens(answer));
         int totalConsumed = queryTokens + Math.Min(responseTokens, 250);
 
@@ -389,7 +591,9 @@ public sealed class RagService : IRagService
             citations,
             totalConsumed,
             latencyMs,
-            _embeddingProvider.ProviderName);
+            _embeddingProvider.ProviderName,
+            verification.GroundingScore,
+            expanded.AddedTerms.Count > 0 ? expanded.AddedTerms : null);
     }
 
     public async Task<StreamingQueryPlan> PrepareStreamingQueryAsync(
@@ -399,10 +603,17 @@ public sealed class RagService : IRagService
         EnsureTenantResolved();
         var sw = Stopwatch.StartNew();
 
+        await EnforcePromptSafetyAsync(request.Query, cancellationToken);
+
         int queryTokens = Math.Max(1, TextTokenizer.CountTokens(request.Query));
         var tenant = await EnsureQuotaAvailableAsync(queryTokens, cancellationToken);
 
-        var citations = await RetrieveCitationsAsync(tenant.Id, tenant.Slug, request, cancellationToken);
+        var expanded = _queryExpander.Expand(request.Query);
+        var retrievalRequest = expanded.AddedTerms.Count > 0
+            ? request with { Query = expanded.ExpandedText }
+            : request;
+
+        var citations = await RetrieveCitationsAsync(tenant.Id, tenant.Slug, retrievalRequest, cancellationToken);
         var tokenStream = _synthesizer.StreamAnswerAsync(request.Query, citations, cancellationToken);
 
         return new StreamingQueryPlan(
@@ -574,6 +785,22 @@ public sealed class RagService : IRagService
             topDocuments.OrderByDescending(d => d.QueryHits).Take(5).ToList());
     }
 
+    private async Task EnforcePromptSafetyAsync(string query, CancellationToken cancellationToken)
+    {
+        var safety = PromptInjectionGuard.Evaluate(query);
+        if (!safety.IsSafe)
+        {
+            _metrics.RecordAuthFailure("prompt_injection_blocked");
+            await _auditLogger.RecordAsync(
+                "security.prompt_injection_blocked",
+                "Denied",
+                null,
+                new { safety.MatchedRules, safety.RiskScore },
+                cancellationToken);
+            throw new UnsafePromptException(_tenantContext.TenantSlug, safety.MatchedRules, safety.RiskScore);
+        }
+    }
+
     private async Task<IReadOnlyList<CitationDto>> RetrieveCitationsAsync(
         Guid tenantId,
         string tenantSlug,
@@ -602,7 +829,6 @@ public sealed class RagService : IRagService
                         ct);
                 }
 
-                // Global Query Filter guarantees only active tenant's chunks and indexed documents are loaded.
                 var rawChunks = await _db.DocumentChunks
                     .AsNoTracking()
                     .Include(c => c.Document)
@@ -824,7 +1050,9 @@ public sealed class RagService : IRagService
             doc.Status,
             doc.ProcessedAt,
             DeserializeTags(doc.TagsJson),
-            doc.Category);
+            doc.Category,
+            doc.Version,
+            doc.PiiRedactedCount);
 
     private async Task<Tenant> EnsureQuotaAvailableAsync(int requestedTokens, CancellationToken cancellationToken)
     {
@@ -845,6 +1073,10 @@ public sealed class RagService : IRagService
                 "Throttled",
                 null,
                 new { tenant.MonthlyTokenQuota, tenant.MonthlyTokensUsed, RequestedTokens = requestedTokens },
+                cancellationToken);
+            await _webhookService.DispatchEventAsync(
+                "quota.exceeded",
+                new { tenantSlug = tenant.Slug, monthlyLimit = tenant.MonthlyTokenQuota, currentUsage = tenant.MonthlyTokensUsed, requestedTokens },
                 cancellationToken);
 
             throw new QuotaExceededException(
