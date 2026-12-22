@@ -9,6 +9,8 @@ export interface DocumentSummary {
   processedAt?: string | null;
   tags?: string[] | null;
   category?: string | null;
+  version?: number;
+  piiRedactedCount?: number;
 }
 
 export interface TenantAnalytics {
@@ -57,6 +59,8 @@ export interface QueryResponse {
   tokensConsumed: number;
   latencyMs: number;
   embeddingProvider: string;
+  groundingScore?: number;
+  expandedTerms?: string[] | null;
 }
 
 export interface TenantUsage {

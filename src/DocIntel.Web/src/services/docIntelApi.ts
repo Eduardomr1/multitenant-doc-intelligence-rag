@@ -1,3 +1,5 @@
+import type { ChatMessageItem, ChatSessionDetail, ChatSessionSummary } from '../components/ChatSessionsPanel';
+import type { ApiKeySummary, WebhookSummary } from '../components/GovernancePanel';
 import type {
   DocumentStatus,
   DocumentSummary,
@@ -76,6 +78,7 @@ export const docIntelApi = {
       contentType: string;
       tags?: string[];
       asyncMode?: boolean;
+      redactPii?: boolean;
       idempotencyKey?: string;
     },
     apiKey?: string,
@@ -97,6 +100,7 @@ export const docIntelApi = {
           content: payload.content,
           contentType: payload.contentType,
           tags: payload.tags,
+          redactPii: payload.redactPii ?? false,
         }),
       },
       apiKey,
@@ -140,5 +144,96 @@ export const docIntelApi = {
 
   getAnalytics(tenantId: string, apiKey?: string): Promise<TenantAnalytics> {
     return requestJson<TenantAnalytics>('/api/v1/tenants/analytics', tenantId, {}, apiKey);
+  },
+
+  listSessions(tenantId: string, apiKey?: string): Promise<ChatSessionSummary[]> {
+    return requestJson<ChatSessionSummary[]>('/api/v1/sessions', tenantId, {}, apiKey);
+  },
+
+  createSession(tenantId: string, title: string, apiKey?: string): Promise<ChatSessionSummary> {
+    return requestJson<ChatSessionSummary>(
+      '/api/v1/sessions',
+      tenantId,
+      { method: 'POST', body: JSON.stringify({ title }) },
+      apiKey,
+    );
+  },
+
+  getSession(tenantId: string, sessionId: string, apiKey?: string): Promise<ChatSessionDetail> {
+    return requestJson<ChatSessionDetail>(`/api/v1/sessions/${sessionId}`, tenantId, {}, apiKey);
+  },
+
+  sendSessionMessage(
+    tenantId: string,
+    sessionId: string,
+    message: string,
+    topK: number,
+    apiKey?: string,
+  ): Promise<ChatMessageItem> {
+    return requestJson<ChatMessageItem>(
+      `/api/v1/sessions/${sessionId}/messages`,
+      tenantId,
+      { method: 'POST', body: JSON.stringify({ message, topK }) },
+      apiKey,
+    );
+  },
+
+  deleteSession(tenantId: string, sessionId: string, apiKey?: string): Promise<void> {
+    return requestJson<void>(`/api/v1/sessions/${sessionId}`, tenantId, { method: 'DELETE' }, apiKey);
+  },
+
+  listApiKeys(tenantId: string, apiKey?: string): Promise<ApiKeySummary[]> {
+    return requestJson<ApiKeySummary[]>('/api/v1/keys', tenantId, {}, apiKey);
+  },
+
+  createApiKey(
+    tenantId: string,
+    payload: { label: string; scopes: string[] },
+    apiKey?: string,
+  ): Promise<{ key: ApiKeySummary; rawApiKey: string }> {
+    return requestJson<{ key: ApiKeySummary; rawApiKey: string }>(
+      '/api/v1/keys',
+      tenantId,
+      { method: 'POST', body: JSON.stringify(payload) },
+      apiKey,
+    );
+  },
+
+  rotateApiKey(
+    tenantId: string,
+    keyId: string,
+    apiKey?: string,
+  ): Promise<{ key: ApiKeySummary; rawApiKey: string }> {
+    return requestJson<{ key: ApiKeySummary; rawApiKey: string }>(
+      `/api/v1/keys/${keyId}/rotate`,
+      tenantId,
+      { method: 'POST' },
+      apiKey,
+    );
+  },
+
+  revokeApiKey(tenantId: string, keyId: string, apiKey?: string): Promise<void> {
+    return requestJson<void>(`/api/v1/keys/${keyId}`, tenantId, { method: 'DELETE' }, apiKey);
+  },
+
+  listWebhooks(tenantId: string, apiKey?: string): Promise<WebhookSummary[]> {
+    return requestJson<WebhookSummary[]>('/api/v1/webhooks', tenantId, {}, apiKey);
+  },
+
+  createWebhook(
+    tenantId: string,
+    payload: { url: string; events: string[] },
+    apiKey?: string,
+  ): Promise<{ webhook: WebhookSummary; signingSecret: string }> {
+    return requestJson<{ webhook: WebhookSummary; signingSecret: string }>(
+      '/api/v1/webhooks',
+      tenantId,
+      { method: 'POST', body: JSON.stringify(payload) },
+      apiKey,
+    );
+  },
+
+  deleteWebhook(tenantId: string, webhookId: string, apiKey?: string): Promise<void> {
+    return requestJson<void>(`/api/v1/webhooks/${webhookId}`, tenantId, { method: 'DELETE' }, apiKey);
   },
 };

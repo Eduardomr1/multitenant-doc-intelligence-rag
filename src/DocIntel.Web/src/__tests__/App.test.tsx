@@ -14,6 +14,18 @@ vi.mock('../services/docIntelApi', async () => {
       query: vi.fn(),
       getUsage: vi.fn(),
       getAnalytics: vi.fn(),
+      listSessions: vi.fn().mockResolvedValue([]),
+      createSession: vi.fn(),
+      getSession: vi.fn(),
+      sendSessionMessage: vi.fn(),
+      deleteSession: vi.fn(),
+      listApiKeys: vi.fn().mockResolvedValue([]),
+      createApiKey: vi.fn(),
+      rotateApiKey: vi.fn(),
+      revokeApiKey: vi.fn(),
+      listWebhooks: vi.fn().mockResolvedValue([]),
+      createWebhook: vi.fn(),
+      deleteWebhook: vi.fn(),
     },
   };
 });

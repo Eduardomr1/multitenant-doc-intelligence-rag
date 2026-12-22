@@ -56,11 +56,19 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
         <div className="query-result">
           <div className="answer-box">
             <div className="answer-meta">
-              <span className="badge">{result.embeddingProvider}</span>
+              <div className="doc-title-row">
+                <span className="badge">{result.embeddingProvider}</span>
+                {typeof result.groundingScore === 'number' && (
+                  <span className="badge">Grounding: {Math.round(result.groundingScore * 100)}%</span>
+                )}
+              </div>
               <span className="meta">
                 {result.latencyMs.toFixed(1)} ms · {result.tokensConsumed} tokens
               </span>
             </div>
+            {result.expandedTerms && result.expandedTerms.length > 0 && (
+              <p className="meta">Expanded query terms: {result.expandedTerms.join(', ')}</p>
+            )}
             <p className="answer-text">{result.answer}</p>
           </div>
 

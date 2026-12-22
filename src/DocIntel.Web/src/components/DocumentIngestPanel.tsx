@@ -11,6 +11,7 @@ interface DocumentIngestPanelProps {
     contentType: string;
     tags?: string[];
     asyncMode?: boolean;
+    redactPii?: boolean;
   }) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }
@@ -27,6 +28,7 @@ export const DocumentIngestPanel: React.FC<DocumentIngestPanelProps> = ({
   const [tagsInput, setTagsInput] = useState('');
   const [filterText, setFilterText] = useState('');
   const [asyncMode, setAsyncMode] = useState(false);
+  const [redactPii, setRedactPii] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,6 +44,7 @@ export const DocumentIngestPanel: React.FC<DocumentIngestPanelProps> = ({
       contentType,
       tags: tags.length > 0 ? tags : undefined,
       asyncMode,
+      redactPii,
     });
     setTitle('');
     setContent('');
@@ -131,6 +134,15 @@ export const DocumentIngestPanel: React.FC<DocumentIngestPanelProps> = ({
           <span>Enqueue asynchronously via background worker (HTTP 202)</span>
         </label>
 
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={redactPii}
+            onChange={(e) => setRedactPii(e.target.checked)}
+          />
+          <span>Auto-redact PII &amp; secrets before indexing (Email, SSN, Luhn Card, JWT)</span>
+        </label>
+
         <button type="submit" className="btn-primary" disabled={submitting}>
           {submitting ? 'Chunking & Indexing...' : asyncMode ? 'Enqueue Async' : 'Ingest & Index'}
         </button>
@@ -162,6 +174,7 @@ export const DocumentIngestPanel: React.FC<DocumentIngestPanelProps> = ({
                     <div className="doc-title-row">
                       <strong>{doc.title}</strong>
                       <span className={`badge status-${status.toLowerCase()}`}>{status}</span>
+                      {doc.version && doc.version > 1 && <span className="badge">v{doc.version}</span>}
                     </div>
                     <span className="meta">
                       {doc.contentType} · {doc.chunkCount} chunks · {doc.tokenCount} tokens
