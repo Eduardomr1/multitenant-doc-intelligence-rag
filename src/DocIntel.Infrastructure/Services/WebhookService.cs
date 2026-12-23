@@ -114,6 +114,70 @@ public sealed class WebhookService : IWebhookService
         return true;
     }
 
+    public async Task<WebhookTestResultDto?> SendTestPingAsync(Guid webhookId, CancellationToken ct = default)
+    {
+        EnsureTenantResolved();
+
+        var hook = await _db.TenantWebhooks.FirstOrDefaultAsync(h => h.Id == webhookId, ct);
+        if (hook is null)
+        {
+            return null;
+        }
+
+        const string eventType = "webhook.test";
+        var now = DateTimeOffset.UtcNow;
+        string bodyJson = JsonSerializer.Serialize(new
+        {
+            eventType,
+            tenantSlug = _tenantContext.TenantSlug,
+            timestamp = now,
+            data = new { webhookId = hook.Id, message = "DocIntel signed connectivity test" }
+        }, JsonOptions);
+
+        string signatureHeader = WebhookSigner.ComputeSignatureHeader(bodyJson, hook.Secret, now);
+        hook.LastTriggeredAt = now;
+
+        bool delivered = false;
+        int? statusCode = null;
+        string? error = null;
+
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(2));
+
+            using var req = new HttpRequestMessage(HttpMethod.Post, hook.Url)
+            {
+                Content = new StringContent(bodyJson, Encoding.UTF8, "application/json")
+            };
+            req.Headers.Add("X-DocIntel-Event", eventType);
+            req.Headers.Add("X-DocIntel-Signature", signatureHeader);
+
+            using var resp = await _httpClient.SendAsync(req, timeoutCts.Token);
+            statusCode = (int)resp.StatusCode;
+            delivered = resp.IsSuccessStatusCode;
+            if (!delivered)
+            {
+                error = $"Remote endpoint returned HTTP {statusCode}.";
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            error = ex.Message;
+        }
+
+        await _db.SaveChangesAsync(ct);
+
+        return new WebhookTestResultDto(
+            hook.Id,
+            hook.Url,
+            eventType,
+            signatureHeader,
+            delivered,
+            statusCode,
+            error);
+    }
+
     public async Task DispatchEventAsync(string eventType, object payload, CancellationToken ct = default)
     {
         if (!_tenantContext.IsResolved)

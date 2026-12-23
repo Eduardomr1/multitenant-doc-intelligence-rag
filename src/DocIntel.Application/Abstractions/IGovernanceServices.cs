@@ -15,5 +15,6 @@ public interface IWebhookService
     Task<IReadOnlyList<WebhookSummaryDto>> ListWebhooksAsync(CancellationToken ct = default);
     Task<CreatedWebhookDto> CreateWebhookAsync(CreateWebhookRequest request, CancellationToken ct = default);
     Task<bool> DeleteWebhookAsync(Guid webhookId, CancellationToken ct = default);
+    Task<WebhookTestResultDto?> SendTestPingAsync(Guid webhookId, CancellationToken ct = default);
     Task DispatchEventAsync(string eventType, object payload, CancellationToken ct = default);
 }

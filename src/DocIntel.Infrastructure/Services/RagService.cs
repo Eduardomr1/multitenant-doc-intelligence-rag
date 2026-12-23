@@ -358,6 +358,79 @@ public sealed class RagService : IRagService
         return versions.OrderByDescending(v => v.VersionNumber).ToList();
     }
 
+    public async Task<IReadOnlyList<DocumentChunkDetailDto>?> GetDocumentChunksAsync(
+        Guid documentId,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureTenantResolved();
+
+        bool exists = await _db.Documents.AsNoTracking().AnyAsync(d => d.Id == documentId, cancellationToken);
+        if (!exists)
+        {
+            return null;
+        }
+
+        var chunks = await _db.DocumentChunks
+            .AsNoTracking()
+            .Where(c => c.DocumentId == documentId)
+            .OrderBy(c => c.ChunkIndex)
+            .Select(c => new DocumentChunkDetailDto(
+                c.Id,
+                c.ChunkIndex,
+                c.PageNumber,
+                c.StartOffset,
+                c.EndOffset,
+                c.TokenCount,
+                c.Content))
+            .ToListAsync(cancellationToken);
+
+        return chunks;
+    }
+
+    public async Task<BatchIngestResponse> BatchIngestAsync(
+        BatchIngestRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureTenantResolved();
+        var items = request.Documents ?? Array.Empty<IngestDocumentRequest>();
+        var results = new List<BatchIngestItemResultDto>(items.Count);
+        int succeeded = 0;
+        int failed = 0;
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            var docReq = items[i];
+            if (string.IsNullOrWhiteSpace(docReq.Title) || string.IsNullOrWhiteSpace(docReq.Content))
+            {
+                failed++;
+                results.Add(new BatchIngestItemResultDto(i, docReq.Title ?? string.Empty, "Failed", null, "Title and Content are required."));
+                continue;
+            }
+
+            try
+            {
+                var ingested = await IngestDocumentAsync(docReq, null, request.AsyncMode, cancellationToken);
+                succeeded++;
+                string outcome = ingested.IsIdempotentReplay
+                    ? "Replayed"
+                    : ingested.IsAsyncQueued ? "Queued" : "Indexed";
+                results.Add(new BatchIngestItemResultDto(i, ingested.Document.Title, outcome, ingested.Document.Id));
+            }
+            catch (DuplicateDocumentException dup)
+            {
+                failed++;
+                results.Add(new BatchIngestItemResultDto(i, docReq.Title, "Duplicate", dup.ExistingDocumentId, dup.Message));
+            }
+            catch (QuotaExceededException quotaEx)
+            {
+                failed++;
+                results.Add(new BatchIngestItemResultDto(i, docReq.Title, "QuotaExceeded", null, quotaEx.Message));
+            }
+        }
+
+        return new BatchIngestResponse(items.Count, succeeded, failed, results);
+    }
+
     public async Task<DocumentStatusDto?> GetDocumentStatusAsync(
         Guid documentId,
         CancellationToken cancellationToken = default)

@@ -64,3 +64,38 @@ public sealed record PiiScanResponse(
     int TotalRedactions,
     IReadOnlyList<PiiCategoryCountDto> Findings,
     string RedactedPreview);
+
+public sealed record DocumentChunkDetailDto(
+    Guid Id,
+    int ChunkIndex,
+    int PageNumber,
+    int StartOffset,
+    int EndOffset,
+    int TokenCount,
+    string Content);
+
+public sealed record BatchIngestRequest(
+    IReadOnlyList<IngestDocumentRequest> Documents,
+    bool AsyncMode = false);
+
+public sealed record BatchIngestItemResultDto(
+    int Index,
+    string Title,
+    string Outcome,
+    Guid? DocumentId = null,
+    string? Error = null);
+
+public sealed record BatchIngestResponse(
+    int TotalRequested,
+    int SucceededCount,
+    int FailedCount,
+    IReadOnlyList<BatchIngestItemResultDto> Results);
+
+public sealed record WebhookTestResultDto(
+    Guid WebhookId,
+    string Url,
+    string EventType,
+    string SignatureHeader,
+    bool Delivered,
+    int? StatusCode,
+    string? Error);

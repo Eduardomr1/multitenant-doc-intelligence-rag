@@ -13,6 +13,8 @@ public interface IRagService
     Task<DocumentStatusDto?> GetDocumentStatusAsync(Guid documentId, CancellationToken cancellationToken = default);
     Task<DocumentSummaryDto?> UpdateDocumentAsync(Guid documentId, UpdateDocumentRequest request, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<DocumentVersionDto>?> GetDocumentVersionsAsync(Guid documentId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<DocumentChunkDetailDto>?> GetDocumentChunksAsync(Guid documentId, CancellationToken cancellationToken = default);
+    Task<BatchIngestResponse> BatchIngestAsync(BatchIngestRequest request, CancellationToken cancellationToken = default);
     Task ProcessQueuedDocumentAsync(Guid documentId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<DocumentSummaryDto>> ListDocumentsAsync(
         string? tag = null,
