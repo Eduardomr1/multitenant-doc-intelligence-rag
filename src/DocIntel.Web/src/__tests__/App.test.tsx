@@ -26,6 +26,34 @@ vi.mock('../services/docIntelApi', async () => {
       listWebhooks: vi.fn().mockResolvedValue([]),
       createWebhook: vi.fn(),
       deleteWebhook: vi.fn(),
+      getDocumentVersions: vi.fn().mockResolvedValue([
+        {
+          id: 'ver-1',
+          versionNumber: 1,
+          contentHash: 'abc123',
+          tokenCount: 120,
+          chunkCount: 2,
+          changeSummary: 'Initial ingestion',
+          createdAt: '2026-12-23T00:00:00Z',
+        },
+      ]),
+      getDocumentChunks: vi.fn().mockResolvedValue([
+        {
+          id: 'chk-1',
+          chunkIndex: 0,
+          pageNumber: 1,
+          startOffset: 0,
+          endOffset: 50,
+          tokenCount: 10,
+          content: 'Zero-trust policy excerpt.',
+        },
+      ]),
+      scanPii: vi.fn().mockResolvedValue({
+        hadRedactions: true,
+        totalRedactions: 1,
+        findings: [{ category: 'EMAIL', count: 1 }],
+        redactedPreview: 'Contact [REDACTED:EMAIL]',
+      }),
     },
   };
 });
@@ -201,5 +229,24 @@ describe('DocIntel Web App', () => {
       );
       expect(screen.getByRole('alert')).toHaveTextContent('Duplicate Document (409)');
     });
+  });
+
+  it('opens document version/chunk inspector and runs PII dry-run scan in governance tab', async () => {
+    render(<App />);
+    await screen.findByText('Alpha Engineering Labs');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect Security Runbook' }));
+    const inspector = await screen.findByRole('region', { name: 'Document Version and Chunk Inspector' });
+    expect(inspector).toHaveTextContent('v1 (2 chunks)');
+    expect(inspector).toHaveTextContent('Zero-trust policy excerpt.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Governance & Keys' }));
+    const scanInput = await screen.findByLabelText('Sample Text');
+    fireEvent.change(scanInput, { target: { value: 'Contact ops@example.org' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Run PII Dry-Run Scan' }));
+
+    const scanResult = await screen.findByRole('region', { name: 'PII Scan Result' });
+    expect(scanResult).toHaveTextContent('EMAIL: 1');
+    expect(scanResult).toHaveTextContent('[REDACTED:EMAIL]');
   });
 });

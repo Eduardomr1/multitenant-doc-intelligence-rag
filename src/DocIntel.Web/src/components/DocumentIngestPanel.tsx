@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { DocumentSummary } from '../types/api';
+import type { DocumentChunkDetail, DocumentSummary, DocumentVersionSummary } from '../types/api';
 import { FileDropZone } from './FileDropZone';
 
 interface DocumentIngestPanelProps {
@@ -14,6 +14,10 @@ interface DocumentIngestPanelProps {
     redactPii?: boolean;
   }) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  onInspectDocument?: (id: string) => Promise<{
+    versions: DocumentVersionSummary[];
+    chunks: DocumentChunkDetail[];
+  }>;
 }
 
 export const DocumentIngestPanel: React.FC<DocumentIngestPanelProps> = ({
@@ -21,6 +25,7 @@ export const DocumentIngestPanel: React.FC<DocumentIngestPanelProps> = ({
   submitting,
   onIngest,
   onDelete,
+  onInspectDocument,
 }) => {
   const [title, setTitle] = useState('');
   const [contentType, setContentType] = useState('text/markdown');
@@ -29,6 +34,11 @@ export const DocumentIngestPanel: React.FC<DocumentIngestPanelProps> = ({
   const [filterText, setFilterText] = useState('');
   const [asyncMode, setAsyncMode] = useState(false);
   const [redactPii, setRedactPii] = useState(false);
+  const [inspectedDoc, setInspectedDoc] = useState<{
+    title: string;
+    versions: DocumentVersionSummary[];
+    chunks: DocumentChunkDetail[];
+  } | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -180,18 +190,55 @@ export const DocumentIngestPanel: React.FC<DocumentIngestPanelProps> = ({
                       {doc.contentType} · {doc.chunkCount} chunks · {doc.tokenCount} tokens
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    onClick={() => onDelete(doc.id)}
-                    aria-label={`Delete ${doc.title}`}
-                  >
-                    Delete
-                  </button>
+                  <div className="doc-title-row">
+                    {onInspectDocument && (
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        style={{ color: 'var(--accent)' }}
+                        onClick={async () => {
+                          const data = await onInspectDocument(doc.id);
+                          setInspectedDoc({ title: doc.title, ...data });
+                        }}
+                        aria-label={`Inspect ${doc.title}`}
+                      >
+                        Inspect
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => onDelete(doc.id)}
+                      aria-label={`Delete ${doc.title}`}
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </li>
               );
             })}
           </ul>
+        )}
+
+        {inspectedDoc && (
+          <div className="citation-inspector" role="region" aria-label="Document Version and Chunk Inspector">
+            <div className="card-header">
+              <h4>Inspector — {inspectedDoc.title}</h4>
+              <button type="button" className="btn-ghost" onClick={() => setInspectedDoc(null)}>
+                Close
+              </button>
+            </div>
+            <p className="meta">
+              Versions ({inspectedDoc.versions.length}):{' '}
+              {inspectedDoc.versions.map((v) => `v${v.versionNumber} (${v.chunkCount} chunks)`).join(' · ') || 'v1'}
+            </p>
+            <p className="meta">Indexed Chunks ({inspectedDoc.chunks.length}):</p>
+            {inspectedDoc.chunks.slice(0, 4).map((c) => (
+              <div key={c.id} className="meta" style={{ marginTop: '0.35rem' }}>
+                <strong>#{c.chunkIndex} (p.{c.pageNumber}, {c.tokenCount} tok):</strong> {c.content.slice(0, 120)}
+              </div>
+            ))}
+          </div>
         )}
       </div>
     </section>

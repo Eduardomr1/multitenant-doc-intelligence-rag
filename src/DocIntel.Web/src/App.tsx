@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
 import {
   ChatSessionsPanel,
@@ -11,11 +11,13 @@ import {
   type ApiKeySummary,
   type WebhookSummary,
 } from './components/GovernancePanel';
+import { PiiScannerCard } from './components/PiiScannerCard';
 import { QueryConsole } from './components/QueryConsole';
 import { QuotaMeter } from './components/QuotaMeter';
 import { TenantSelector } from './components/TenantSelector';
 import { ApiError, docIntelApi } from './services/docIntelApi';
-import type { DocumentSummary, QueryResponse, TenantAnalytics, TenantUsage } from './types/api';
+import { streamRagQuery } from './services/sseStreamClient';
+import type { Citation, DocumentSummary, QueryResponse, TenantAnalytics, TenantUsage } from './types/api';
 
 type WorkspaceTab = 'rag' | 'chat' | 'governance';
 
@@ -47,8 +49,10 @@ export const App: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [searching, setSearching] = useState<boolean>(false);
+  const [streaming, setStreaming] = useState<boolean>(false);
   const [sendingChat, setSendingChat] = useState<boolean>(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   const refreshTenantState = useCallback(async (slug: string, key: string) => {
     setLoading(true);
@@ -104,6 +108,7 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    streamAbortRef.current?.abort();
     setQueryResult(null);
     setActiveSession(null);
     setNewlyCreatedRawKey(null);
@@ -150,12 +155,91 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleQuery = async (payload: { query: string; topK: number }) => {
+  const handleQuery = async (payload: { query: string; topK: number; useStream: boolean }) => {
     setSearching(true);
     setErrorBanner(null);
     const activeKey = apiKey.trim() || undefined;
+
+    if (payload.useStream) {
+      streamAbortRef.current?.abort();
+      const controller = new AbortController();
+      streamAbortRef.current = controller;
+      setStreaming(true);
+
+      let streamedAnswer = '';
+      let streamedCitations: Citation[] = [];
+      setQueryResult({
+        answer: '',
+        citations: [],
+        tokensConsumed: 0,
+        latencyMs: 0,
+        embeddingProvider: 'streaming...',
+      });
+
+      try {
+        await streamRagQuery(
+          {
+            tenantId,
+            apiKey: activeKey,
+            query: payload.query,
+            topK: payload.topK,
+            signal: controller.signal,
+          },
+          {
+            onCitations: (citations) => {
+              streamedCitations = citations;
+              setQueryResult((prev) => ({
+                answer: prev?.answer ?? '',
+                citations,
+                tokensConsumed: prev?.tokensConsumed ?? 0,
+                latencyMs: prev?.latencyMs ?? 0,
+                embeddingProvider: prev?.embeddingProvider ?? 'streaming...',
+              }));
+            },
+            onDelta: (delta) => {
+              streamedAnswer += delta;
+              setQueryResult((prev) => ({
+                answer: streamedAnswer,
+                citations: prev?.citations ?? streamedCitations,
+                tokensConsumed: prev?.tokensConsumed ?? 0,
+                latencyMs: prev?.latencyMs ?? 0,
+                embeddingProvider: prev?.embeddingProvider ?? 'streaming...',
+              }));
+            },
+            onDone: (done) => {
+              setQueryResult({
+                answer: streamedAnswer,
+                citations: streamedCitations,
+                tokensConsumed: done.tokensConsumed,
+                latencyMs: done.latencyMs,
+                embeddingProvider: done.embeddingProvider,
+              });
+            },
+          },
+        );
+        try {
+          const [updatedUsage, updatedAnalytics] = await Promise.all([
+            docIntelApi.getUsage(tenantId, activeKey),
+            docIntelApi.getAnalytics(tenantId, activeKey),
+          ]);
+          setUsage(updatedUsage);
+          setAnalytics(updatedAnalytics);
+        } catch {
+          // Optional when key lacks admin:usage scope
+        }
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          setErrorBanner(formatApiError(err, 'Streaming query failed.'));
+        }
+      } finally {
+        setStreaming(false);
+        setSearching(false);
+      }
+      return;
+    }
+
     try {
-      const res = await docIntelApi.query(tenantId, payload, activeKey);
+      const res = await docIntelApi.query(tenantId, { query: payload.query, topK: payload.topK }, activeKey);
       setQueryResult(res);
       try {
         const [updatedUsage, updatedAnalytics] = await Promise.all([
@@ -181,7 +265,7 @@ export const App: React.FC = () => {
       <header className="topbar">
         <div>
           <h1>DocIntel</h1>
-          <p className="subtitle">Multi-Tenant Document Intelligence &amp; Hybrid RAG Platform v3.0</p>
+          <p className="subtitle">Multi-Tenant Document Intelligence &amp; Hybrid RAG Platform v3.1</p>
         </div>
         <TenantSelector
           tenantId={tenantId}
@@ -230,13 +314,22 @@ export const App: React.FC = () => {
               submitting={submitting}
               onIngest={handleIngest}
               onDelete={handleDelete}
+              onInspectDocument={async (documentId) => {
+                const [versions, chunks] = await Promise.all([
+                  docIntelApi.getDocumentVersions(tenantId, documentId, activeKey),
+                  docIntelApi.getDocumentChunks(tenantId, documentId, activeKey),
+                ]);
+                return { versions, chunks };
+              }}
             />
           </div>
           <div className="right-col">
             <QueryConsole
               searching={searching}
+              streaming={streaming}
               result={queryResult}
               onQuery={handleQuery}
+              onCancelStream={() => streamAbortRef.current?.abort()}
             />
             <AnalyticsPanel
               dailySeries={analytics?.dailySeries ?? []}
@@ -302,7 +395,10 @@ export const App: React.FC = () => {
       )}
 
       {activeTab === 'governance' && (
-        <main>
+        <main className="stack">
+          <PiiScannerCard
+            onScan={(text) => docIntelApi.scanPii(tenantId, text, activeKey)}
+          />
           <GovernancePanel
             apiKeys={apiKeys}
             webhooks={webhooks}

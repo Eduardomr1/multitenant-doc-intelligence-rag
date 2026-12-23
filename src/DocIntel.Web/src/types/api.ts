@@ -81,3 +81,30 @@ export interface ProblemDetailsError {
   title?: string;
   detail?: string;
 }
+
+export interface DocumentVersionSummary {
+  id: string;
+  versionNumber: number;
+  contentHash: string;
+  tokenCount: number;
+  chunkCount: number;
+  changeSummary?: string | null;
+  createdAt: string;
+}
+
+export interface DocumentChunkDetail {
+  id: string;
+  chunkIndex: number;
+  pageNumber: number;
+  startOffset: number;
+  endOffset: number;
+  tokenCount: number;
+  content: string;
+}
+
+export interface PiiScanResponse {
+  hadRedactions: boolean;
+  totalRedactions: number;
+  findings: { category: string; count: number }[];
+  redactedPreview: string;
+}

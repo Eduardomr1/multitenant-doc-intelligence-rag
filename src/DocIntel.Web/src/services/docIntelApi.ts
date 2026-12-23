@@ -1,8 +1,11 @@
 import type { ChatMessageItem, ChatSessionDetail, ChatSessionSummary } from '../components/ChatSessionsPanel';
 import type { ApiKeySummary, WebhookSummary } from '../components/GovernancePanel';
 import type {
+  DocumentChunkDetail,
   DocumentStatus,
   DocumentSummary,
+  DocumentVersionSummary,
+  PiiScanResponse,
   ProblemDetailsError,
   QueryResponse,
   TenantAnalytics,
@@ -235,5 +238,22 @@ export const docIntelApi = {
 
   deleteWebhook(tenantId: string, webhookId: string, apiKey?: string): Promise<void> {
     return requestJson<void>(`/api/v1/webhooks/${webhookId}`, tenantId, { method: 'DELETE' }, apiKey);
+  },
+
+  getDocumentVersions(tenantId: string, documentId: string, apiKey?: string): Promise<DocumentVersionSummary[]> {
+    return requestJson<DocumentVersionSummary[]>(`/api/v1/documents/${documentId}/versions`, tenantId, {}, apiKey);
+  },
+
+  getDocumentChunks(tenantId: string, documentId: string, apiKey?: string): Promise<DocumentChunkDetail[]> {
+    return requestJson<DocumentChunkDetail[]>(`/api/v1/documents/${documentId}/chunks`, tenantId, {}, apiKey);
+  },
+
+  scanPii(tenantId: string, text: string, apiKey?: string): Promise<PiiScanResponse> {
+    return requestJson<PiiScanResponse>(
+      '/api/v1/governance/scan-pii',
+      tenantId,
+      { method: 'POST', body: JSON.stringify({ text }) },
+      apiKey,
+    );
   },
 };

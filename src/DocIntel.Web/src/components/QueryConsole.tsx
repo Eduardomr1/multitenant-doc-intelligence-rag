@@ -4,18 +4,23 @@ import { CitationHighlighter } from './CitationHighlighter';
 
 interface QueryConsoleProps {
   searching: boolean;
+  streaming?: boolean;
   result: QueryResponse | null;
-  onQuery: (payload: { query: string; topK: number }) => Promise<void>;
+  onQuery: (payload: { query: string; topK: number; useStream: boolean }) => Promise<void>;
+  onCancelStream?: () => void;
 }
 
 export const QueryConsole: React.FC<QueryConsoleProps> = ({
   searching,
+  streaming = false,
   result,
   onQuery,
+  onCancelStream,
 }) => {
   const [queryText, setQueryText] = useState('');
   const [lastExecutedQuery, setLastExecutedQuery] = useState('');
   const [topK, setTopK] = useState(5);
+  const [useStream, setUseStream] = useState(false);
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null);
 
   const handleSearch = async (e: React.FormEvent) => {
@@ -23,7 +28,7 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
     if (!queryText.trim()) return;
     setSelectedCitation(null);
     setLastExecutedQuery(queryText.trim());
-    await onQuery({ query: queryText.trim(), topK });
+    await onQuery({ query: queryText.trim(), topK, useStream });
   };
 
   return (
@@ -48,9 +53,23 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
           <option value={10}>Top 10</option>
         </select>
         <button type="submit" className="btn-primary" disabled={searching}>
-          {searching ? 'Searching...' : 'Run Query'}
+          {searching ? (streaming ? 'Streaming...' : 'Searching...') : 'Run Query'}
         </button>
+        {streaming && onCancelStream && (
+          <button type="button" className="btn-ghost" onClick={onCancelStream}>
+            Cancel
+          </button>
+        )}
       </form>
+
+      <label className="checkbox-row" style={{ marginBottom: '0.85rem' }}>
+        <input
+          type="checkbox"
+          checked={useStream}
+          onChange={(e) => setUseStream(e.target.checked)}
+        />
+        <span>Live SSE Streaming (/api/v1/query/stream)</span>
+      </label>
 
       {result && (
         <div className="query-result">
