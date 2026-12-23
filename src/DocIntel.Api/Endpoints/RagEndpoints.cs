@@ -171,6 +171,24 @@ public static class RagEndpoints
         .Produces<DocumentSummaryDto>(StatusCodes.Status200OK)
         .Produces(StatusCodes.Status404NotFound);
 
+        group.MapPost("/documents/batch", async (
+            BatchIngestRequest request,
+            IRagService ragService,
+            CancellationToken ct) =>
+        {
+            if (request.Documents is null || request.Documents.Count == 0 || request.Documents.Count > 25)
+            {
+                return Results.BadRequest(new { status = 400, title = "Invalid batch size", detail = "Batch must contain between 1 and 25 documents." });
+            }
+
+            var result = await ragService.BatchIngestAsync(request, ct);
+            return Results.Ok(result);
+        })
+        .RequireScope(TenantScopes.DocumentsWrite)
+        .WithName("BatchIngestDocuments")
+        .Produces<BatchIngestResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest);
+
         group.MapGet("/documents/{id:guid}/versions", async (
             Guid id,
             IRagService ragService,
@@ -182,6 +200,19 @@ public static class RagEndpoints
         .RequireScope(TenantScopes.DocumentsRead)
         .WithName("GetDocumentVersions")
         .Produces<IReadOnlyList<DocumentVersionDto>>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status404NotFound);
+
+        group.MapGet("/documents/{id:guid}/chunks", async (
+            Guid id,
+            IRagService ragService,
+            CancellationToken ct) =>
+        {
+            var chunks = await ragService.GetDocumentChunksAsync(id, ct);
+            return chunks is not null ? Results.Ok(chunks) : Results.NotFound();
+        })
+        .RequireScope(TenantScopes.DocumentsRead)
+        .WithName("GetDocumentChunks")
+        .Produces<IReadOnlyList<DocumentChunkDetailDto>>(StatusCodes.Status200OK)
         .Produces(StatusCodes.Status404NotFound);
 
         group.MapPost("/query", async (
@@ -449,6 +480,16 @@ public static class RagEndpoints
         })
         .RequireScope(TenantScopes.AdminUsage)
         .WithName("DeleteWebhook");
+
+        webhooks.MapPost("/{id:guid}/test", async (Guid id, IWebhookService webhookService, CancellationToken ct) =>
+        {
+            var result = await webhookService.SendTestPingAsync(id, ct);
+            return result is not null ? Results.Ok(result) : Results.NotFound();
+        })
+        .RequireScope(TenantScopes.AdminUsage)
+        .WithName("TestWebhookPing")
+        .Produces<WebhookTestResultDto>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status404NotFound);
 
         // Governance PII dry-run scanner
         group.MapPost("/governance/scan-pii", (PiiScanRequest request, IPiiRedactor redactor) =>
