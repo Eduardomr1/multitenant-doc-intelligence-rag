@@ -68,6 +68,8 @@ Seeded dev API keys: `di_alpha_full_dev_key_2026`, `di_alpha_read_dev_key_2026` 
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/documents` | `documents:write` | Ingest Markdown/CSV/TSV/JSON/text; supports `Idempotency-Key` (`200`), dedup (`409`), tags, and `?async=true` (`202`) |
 | `POST` | `/api/v1/documents/upload` | `documents:write` | Multipart file upload with automatic MIME detection and parsing |
+| `POST` | `/api/v1/documents/batch` | `documents:write` | Batch ingest up to 25 documents with per-item outcome reporting (`Indexed`, `Duplicate`, `QuotaExceeded`, `Failed`) |
+| `GET` | `/api/v1/documents/{id}/chunks` | `documents:read` | Inspect ordered document chunks with page numbers, offsets, and token counts |
 | `GET` | `/api/v1/documents` | `documents:read` | List tenant documents with `?tag=`, `?contentType=`, and `?search=` filters |
 | `GET` | `/api/v1/documents/{id}/status` | `documents:read` | Poll tenant-isolated ingestion status (`Pending` → `Processing` → `Indexed` / `Failed`) |
 | `DELETE` | `/api/v1/documents/{id}` | `documents:write` | Delete a tenant-owned document, cascade chunks, and invalidate tenant cache |
@@ -75,7 +77,7 @@ Seeded dev API keys: `di_alpha_full_dev_key_2026`, `di_alpha_read_dev_key_2026` 
 | `GET` | `/api/v1/documents/{id}/versions` | `documents:read` | Inspect immutable version history for a tenant-owned document |
 | `POST` | `/api/v1/governance/scan-pii` | `documents:read` | Dry-run PII & secret scanner returning category counts and redacted preview |
 | `GET/POST/DELETE` | `/api/v1/keys` | `admin:usage` | Self-service API key lifecycle (`POST /{id}/rotate` revokes old key atomically) |
-| `GET/POST/DELETE` | `/api/v1/webhooks` | `admin:usage` | Register and manage HMAC-SHA256 signed outbound tenant webhooks |
+| `GET/POST/DELETE` | `/api/v1/webhooks` | `admin:usage` | Register and manage HMAC-SHA256 signed outbound tenant webhooks (`POST /{id}/test` signed ping) |
 | `POST` | `/api/v1/query` | `query:run` | Hybrid BM25 + vector RRF + reranker search with verifiable citations |
 | `POST` | `/api/v1/query/stream` | `query:run` | Server-Sent Events (`citations`, `delta`, `done`) streaming RAG query |
 | `POST/GET/DELETE` | `/api/v1/sessions` | `query:run` | Multi-turn tenant-isolated chat sessions and message history (`POST /{id}/messages`) |
