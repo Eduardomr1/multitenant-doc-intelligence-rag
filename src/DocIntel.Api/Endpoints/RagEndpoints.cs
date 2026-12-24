@@ -506,6 +506,83 @@ public static class RagEndpoints
         .WithTags("Governance")
         .WithName("ScanPii");
 
+        // Parameterized prompt templates per tenant
+        var templates = group.MapGroup("/templates").WithTags("Prompt Templates");
+
+        templates.MapGet("/", async (IPromptTemplateService templateService, CancellationToken ct) =>
+            Results.Ok(await templateService.ListTemplatesAsync(ct)))
+        .RequireScope(TenantScopes.QueryRun)
+        .WithName("ListPromptTemplates");
+
+        templates.MapPost("/", async (CreatePromptTemplateRequest request, IPromptTemplateService templateService, CancellationToken ct) =>
+        {
+            try
+            {
+                var created = await templateService.CreateTemplateAsync(request, ct);
+                return Results.Created($"/api/v1/templates/{created.Id}", created);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { status = 400, title = "Invalid prompt template", detail = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Conflict(new { status = 409, title = "Template already exists", detail = ex.Message });
+            }
+        })
+        .RequireScope(TenantScopes.DocumentsWrite)
+        .WithName("CreatePromptTemplate");
+
+        templates.MapDelete("/{id:guid}", async (Guid id, IPromptTemplateService templateService, CancellationToken ct) =>
+        {
+            bool deleted = await templateService.DeleteTemplateAsync(id, ct);
+            return deleted ? Results.NoContent() : Results.NotFound();
+        })
+        .RequireScope(TenantScopes.DocumentsWrite)
+        .WithName("DeletePromptTemplate");
+
+        templates.MapPost("/{id:guid}/execute", async (
+            Guid id,
+            ExecutePromptTemplateRequest request,
+            IPromptTemplateService templateService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var response = await templateService.ExecuteTemplateAsync(id, request, ct);
+                return response is not null ? Results.Ok(response) : Results.NotFound();
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { status = 400, title = "Missing template variables", detail = ex.Message });
+            }
+        })
+        .RequireScope(TenantScopes.QueryRun)
+        .WithName("ExecutePromptTemplate");
+
+        // RAG answer quality feedback loop
+        var feedback = group.MapGroup("/feedback").WithTags("Query Feedback");
+
+        feedback.MapPost("/", async (SubmitQueryFeedbackRequest request, IQueryFeedbackService feedbackService, CancellationToken ct) =>
+        {
+            try
+            {
+                var created = await feedbackService.SubmitFeedbackAsync(request, ct);
+                return created is not null ? Results.Created($"/api/v1/feedback/{created.Id}", created) : Results.NotFound();
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { status = 400, title = "Invalid feedback rating", detail = ex.Message });
+            }
+        })
+        .RequireScope(TenantScopes.QueryRun)
+        .WithName("SubmitQueryFeedback");
+
+        feedback.MapGet("/summary", async (IQueryFeedbackService feedbackService, CancellationToken ct) =>
+            Results.Ok(await feedbackService.GetFeedbackSummaryAsync(ct)))
+        .RequireScope(TenantScopes.AdminUsage)
+        .WithName("GetFeedbackSummary");
+
         return group;
     }
 
