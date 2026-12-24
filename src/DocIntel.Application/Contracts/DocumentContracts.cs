@@ -65,7 +65,8 @@ public sealed record QueryResponse(
     double LatencyMs,
     string EmbeddingProvider,
     double GroundingScore = 1.0,
-    IReadOnlyList<string>? ExpandedTerms = null);
+    IReadOnlyList<string>? ExpandedTerms = null,
+    Guid? QueryLogId = null);
 
 public sealed record StreamingQueryPlan(
     IReadOnlyList<CitationDto> Citations,
