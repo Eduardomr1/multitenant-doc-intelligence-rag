@@ -330,6 +330,13 @@ export const App: React.FC = () => {
               result={queryResult}
               onQuery={handleQuery}
               onCancelStream={() => streamAbortRef.current?.abort()}
+              onSubmitFeedback={async (queryLogId, rating) => {
+                try {
+                  await docIntelApi.submitFeedback(tenantId, { queryLogId, rating }, activeKey);
+                } catch (err) {
+                  setErrorBanner(formatApiError(err, 'Failed to submit feedback.'));
+                }
+              }}
             />
             <AnalyticsPanel
               dailySeries={analytics?.dailySeries ?? []}

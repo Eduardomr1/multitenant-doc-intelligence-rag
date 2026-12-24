@@ -8,6 +8,7 @@ interface QueryConsoleProps {
   result: QueryResponse | null;
   onQuery: (payload: { query: string; topK: number; useStream: boolean }) => Promise<void>;
   onCancelStream?: () => void;
+  onSubmitFeedback?: (queryLogId: string, rating: 1 | -1) => Promise<void>;
 }
 
 export const QueryConsole: React.FC<QueryConsoleProps> = ({
@@ -16,17 +17,20 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
   result,
   onQuery,
   onCancelStream,
+  onSubmitFeedback,
 }) => {
   const [queryText, setQueryText] = useState('');
   const [lastExecutedQuery, setLastExecutedQuery] = useState('');
   const [topK, setTopK] = useState(5);
   const [useStream, setUseStream] = useState(false);
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null);
+  const [feedbackSent, setFeedbackSent] = useState<1 | -1 | null>(null);
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!queryText.trim()) return;
     setSelectedCitation(null);
+    setFeedbackSent(null);
     setLastExecutedQuery(queryText.trim());
     await onQuery({ query: queryText.trim(), topK, useStream });
   };
@@ -89,6 +93,40 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
               <p className="meta">Expanded query terms: {result.expandedTerms.join(', ')}</p>
             )}
             <p className="answer-text">{result.answer}</p>
+            {result.queryLogId && onSubmitFeedback && (
+              <div className="doc-title-row" style={{ marginTop: '0.65rem' }}>
+                {feedbackSent ? (
+                  <span className="meta">
+                    Feedback recorded ({feedbackSent === 1 ? 'Helpful' : 'Needs improvement'}).
+                  </span>
+                ) : (
+                  <>
+                    <span className="meta">Rate answer quality:</span>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ color: 'var(--ok)' }}
+                      onClick={async () => {
+                        await onSubmitFeedback(result.queryLogId!, 1);
+                        setFeedbackSent(1);
+                      }}
+                    >
+                      Helpful
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={async () => {
+                        await onSubmitFeedback(result.queryLogId!, -1);
+                        setFeedbackSent(-1);
+                      }}
+                    >
+                      Not Helpful
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           <h3>Verifiable Citations ({result.citations.length})</h3>

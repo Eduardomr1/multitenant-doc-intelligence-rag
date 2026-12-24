@@ -256,4 +256,17 @@ export const docIntelApi = {
       apiKey,
     );
   },
+
+  submitFeedback(
+    tenantId: string,
+    payload: { queryLogId: string; rating: 1 | -1; comment?: string },
+    apiKey?: string,
+  ): Promise<void> {
+    return requestJson<void>(
+      '/api/v1/feedback',
+      tenantId,
+      { method: 'POST', body: JSON.stringify(payload) },
+      apiKey,
+    );
+  },
 };

@@ -61,6 +61,7 @@ export interface QueryResponse {
   embeddingProvider: string;
   groundingScore?: number;
   expandedTerms?: string[] | null;
+  queryLogId?: string | null;
 }
 
 export interface TenantUsage {

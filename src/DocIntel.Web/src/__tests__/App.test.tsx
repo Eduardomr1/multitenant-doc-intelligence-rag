@@ -54,6 +54,7 @@ vi.mock('../services/docIntelApi', async () => {
         findings: [{ category: 'EMAIL', count: 1 }],
         redactedPreview: 'Contact [REDACTED:EMAIL]',
       }),
+      submitFeedback: vi.fn().mockResolvedValue(undefined),
     },
   };
 });
@@ -135,6 +136,7 @@ describe('DocIntel Web App', () => {
       tokensConsumed: 24,
       latencyMs: 8.4,
       embeddingProvider: 'local-deterministic-hash-v1',
+      queryLogId: 'qlog-123',
       citations: [
         {
           documentId: 'doc-1',
@@ -163,6 +165,16 @@ describe('DocIntel Web App', () => {
     expect(await screen.findByRole('region', { name: 'Selected Citation Inspector' })).toHaveTextContent(
       'Page 2, Chunk #1',
     );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Helpful' }));
+    await waitFor(() => {
+      expect(mockedApi.submitFeedback).toHaveBeenCalledWith(
+        'tenant-alpha',
+        { queryLogId: 'qlog-123', rating: 1 },
+        undefined,
+      );
+      expect(screen.getByText(/Feedback recorded \(Helpful\)/i)).toBeInTheDocument();
+    });
   });
 
   it('displays 429 quota exceeded alert when ingestion hits limit', async () => {
