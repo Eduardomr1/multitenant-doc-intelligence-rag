@@ -657,7 +657,7 @@ public sealed class RagService : IRagService
         sw.Stop();
         double latencyMs = Math.Round(sw.Elapsed.TotalMilliseconds, 2);
 
-        await RecordQueryCompletionAsync(tenant, request, citations.Count, totalConsumed, latencyMs, cancellationToken);
+        Guid queryLogId = await RecordQueryCompletionAsync(tenant, request, citations.Count, totalConsumed, latencyMs, cancellationToken);
 
         return new QueryResponse(
             answer,
@@ -666,7 +666,8 @@ public sealed class RagService : IRagService
             latencyMs,
             _embeddingProvider.ProviderName,
             verification.GroundingScore,
-            expanded.AddedTerms.Count > 0 ? expanded.AddedTerms : null);
+            expanded.AddedTerms.Count > 0 ? expanded.AddedTerms : null,
+            queryLogId);
     }
 
     public async Task<StreamingQueryPlan> PrepareStreamingQueryAsync(
@@ -990,7 +991,7 @@ public sealed class RagService : IRagService
         return citations;
     }
 
-    private async Task RecordQueryCompletionAsync(
+    private async Task<Guid> RecordQueryCompletionAsync(
         Tenant tenant,
         QueryRequest request,
         int citationCount,
@@ -998,10 +999,11 @@ public sealed class RagService : IRagService
         double latencyMs,
         CancellationToken cancellationToken)
     {
+        var queryLogId = Guid.NewGuid();
         tenant.MonthlyTokensUsed += totalConsumed;
         _db.QueryLogs.Add(new QueryLog
         {
-            Id = Guid.NewGuid(),
+            Id = queryLogId,
             TenantId = tenant.Id,
             QueryText = request.Query,
             TopK = request.TopK,
@@ -1019,6 +1021,8 @@ public sealed class RagService : IRagService
             null,
             new { request.TopK, ResultCount = citationCount, TokensConsumed = totalConsumed, LatencyMs = latencyMs },
             cancellationToken);
+
+        return queryLogId;
     }
 
     private async Task<List<DocumentChunk>> BuildChunkEntitiesAsync(

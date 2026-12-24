@@ -25,6 +25,8 @@ public sealed class DocIntelDbContext : DbContext
     public DbSet<ChatSession> ChatSessions => Set<ChatSession>();
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
     public DbSet<TenantWebhook> TenantWebhooks => Set<TenantWebhook>();
+    public DbSet<PromptTemplate> PromptTemplates => Set<PromptTemplate>();
+    public DbSet<QueryFeedback> QueryFeedback => Set<QueryFeedback>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -150,6 +152,29 @@ public sealed class DocIntelDbContext : DbContext
             entity.Property(x => x.Url).HasMaxLength(500).IsRequired();
             entity.Property(x => x.Secret).HasMaxLength(128).IsRequired();
             entity.Property(x => x.EventsCsv).HasMaxLength(400).IsRequired();
+            entity.HasQueryFilter(x => _tenantContext.IsResolved && x.TenantId == _tenantContext.TenantId);
+        });
+
+        modelBuilder.Entity<PromptTemplate>(entity =>
+        {
+            entity.ToTable("PromptTemplates");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            entity.Property(x => x.Description).HasMaxLength(400);
+            entity.Property(x => x.TemplateText).HasMaxLength(2000).IsRequired();
+            entity.HasIndex(x => new { x.TenantId, x.Name }).IsUnique();
+            entity.HasQueryFilter(x => _tenantContext.IsResolved && x.TenantId == _tenantContext.TenantId);
+        });
+
+        modelBuilder.Entity<QueryFeedback>(entity =>
+        {
+            entity.ToTable("QueryFeedback");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Comment).HasMaxLength(1000);
+            entity.HasOne(x => x.QueryLog)
+                .WithMany()
+                .HasForeignKey(x => x.QueryLogId)
+                .OnDelete(DeleteBehavior.Cascade);
             entity.HasQueryFilter(x => _tenantContext.IsResolved && x.TenantId == _tenantContext.TenantId);
         });
     }

@@ -88,6 +88,8 @@ public static class DependencyInjection
         services.AddScoped<IRagService, RagService>();
         services.AddScoped<IChatSessionService, ChatSessionService>();
         services.AddScoped<ITenantAdminService, TenantAdminService>();
+        services.AddScoped<IPromptTemplateService, PromptTemplateService>();
+        services.AddScoped<IQueryFeedbackService, QueryFeedbackService>();
         return services;
     }
 }
