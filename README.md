@@ -81,6 +81,8 @@ Seeded dev API keys: `di_alpha_full_dev_key_2026`, `di_alpha_read_dev_key_2026` 
 | `POST` | `/api/v1/query` | `query:run` | Hybrid BM25 + vector RRF + reranker search with verifiable citations |
 | `POST` | `/api/v1/query/stream` | `query:run` | Server-Sent Events (`citations`, `delta`, `done`) streaming RAG query |
 | `POST/GET/DELETE` | `/api/v1/sessions` | `query:run` | Multi-turn tenant-isolated chat sessions and message history (`POST /{id}/messages`) |
+| `GET/POST/DELETE` | `/api/v1/templates` | `documents:write` / `query:run` | Reusable `{{variable}}` tenant prompt templates (`POST /{id}/execute`) |
+| `POST/GET` | `/api/v1/feedback` | `query:run` / `admin:usage` | Submit 👍/👎 RAG answer feedback (`POST /`) and satisfaction analytics (`GET /summary`) |
 | `GET` | `/api/v1/tenants/usage` | `admin:usage` | Tenant quota, token consumption, document count, and average latency |
 | `GET` | `/api/v1/tenants/analytics` | `admin:usage` | Daily usage series, p50/p95 latency percentiles, cache hit rate, and top documents |
 | `GET` | `/api/v1/audit` | `admin:usage` | Paginated immutable audit trail (`?page=&pageSize=&action=`) |
@@ -113,6 +115,7 @@ sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\04_security_and_audit.sql -I -b
 sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\05_async_ingestion.sql -I -b
 sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\06_metadata_and_chat_sessions.sql -I -b
 sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\07_governance_webhooks_and_versions.sql -I -b
+sqlcmd -S "(localdb)\MSSQLLocalDB" -i database\08_prompt_templates_and_feedback.sql -I -b
 ```
 
 ### 2. Backend (.NET 9)
