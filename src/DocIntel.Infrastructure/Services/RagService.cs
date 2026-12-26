@@ -650,14 +650,42 @@ public sealed class RagService : IRagService
             answer = await _synthesizer.SynthesizeAsync(request.Query, citations, cancellationToken);
         }
 
-        var verification = CitationVerifier.Verify(answer, citations);
+        var validChunks = await LoadValidTenantChunkKeysAsync(citations, cancellationToken);
+        var guard = CitationGroundednessGuard.Enforce(answer, citations, validChunks, _piiRedactor);
+        answer = guard.SafeAnswer;
+        citations = guard.VerifiedCitations;
+        var verification = guard.Verification;
+
+        if (guard.RejectedCitationCount > 0 || guard.OutputPiiRedactions > 0 || guard.BlockedIndirectInjectionCitations > 0)
+        {
+            await _auditLogger.RecordAsync(
+                "rag.grounding_guard_triggered",
+                "Enforced",
+                null,
+                new
+                {
+                    guard.RejectedCitationCount,
+                    guard.OutputPiiRedactions,
+                    guard.BlockedIndirectInjectionCitations,
+                    verification.GroundingScore
+                },
+                cancellationToken);
+        }
+
         int responseTokens = Math.Max(1, TextTokenizer.CountTokens(answer));
         int totalConsumed = queryTokens + Math.Min(responseTokens, 250);
 
         sw.Stop();
         double latencyMs = Math.Round(sw.Elapsed.TotalMilliseconds, 2);
 
-        Guid queryLogId = await RecordQueryCompletionAsync(tenant, request, citations.Count, totalConsumed, latencyMs, cancellationToken);
+        Guid queryLogId = await RecordQueryCompletionAsync(
+            tenant,
+            request,
+            citations,
+            verification.GroundingScore,
+            totalConsumed,
+            latencyMs,
+            cancellationToken);
 
         return new QueryResponse(
             answer,
@@ -688,6 +716,9 @@ public sealed class RagService : IRagService
             : request;
 
         var citations = await RetrieveCitationsAsync(tenant.Id, tenant.Slug, retrievalRequest, cancellationToken);
+        var validChunks = await LoadValidTenantChunkKeysAsync(citations, cancellationToken);
+        var preStreamGuard = CitationGroundednessGuard.Enforce(string.Empty, citations, validChunks, _piiRedactor);
+        citations = preStreamGuard.VerifiedCitations;
         var tokenStream = _synthesizer.StreamAnswerAsync(request.Query, citations, cancellationToken);
 
         return new StreamingQueryPlan(
@@ -701,7 +732,15 @@ public sealed class RagService : IRagService
                 int totalConsumed = queryTokens + Math.Min(responseTokens, 250);
                 sw.Stop();
                 double latencyMs = Math.Round(sw.Elapsed.TotalMilliseconds, 2);
-                await RecordQueryCompletionAsync(tenant, request, citations.Count, totalConsumed, latencyMs, ct);
+                var streamVerification = CitationVerifier.Verify(fullAnswer, citations);
+                await RecordQueryCompletionAsync(
+                    tenant,
+                    request,
+                    citations,
+                    streamVerification.GroundingScore,
+                    totalConsumed,
+                    latencyMs,
+                    ct);
                 return (totalConsumed, latencyMs);
             });
     }
@@ -991,15 +1030,41 @@ public sealed class RagService : IRagService
         return citations;
     }
 
+    private async Task<HashSet<TenantChunkKey>> LoadValidTenantChunkKeysAsync(
+        IReadOnlyList<CitationDto> citations,
+        CancellationToken cancellationToken)
+    {
+        if (citations.Count == 0)
+        {
+            return new HashSet<TenantChunkKey>();
+        }
+
+        var docIds = citations.Select(c => c.DocumentId).Distinct().ToList();
+        // ADR-001: EF Core Global Query Filters automatically restrict DocumentChunks to the active tenant.
+        var existing = await _db.DocumentChunks
+            .AsNoTracking()
+            .Where(c => docIds.Contains(c.DocumentId))
+            .Select(c => new { c.DocumentId, c.ChunkIndex })
+            .ToListAsync(cancellationToken);
+
+        return existing
+            .Select(x => new TenantChunkKey(x.DocumentId, x.ChunkIndex))
+            .ToHashSet();
+    }
+
     private async Task<Guid> RecordQueryCompletionAsync(
         Tenant tenant,
         QueryRequest request,
-        int citationCount,
+        IReadOnlyList<CitationDto> citations,
+        double groundingScore,
         int totalConsumed,
         double latencyMs,
         CancellationToken cancellationToken)
     {
         var queryLogId = Guid.NewGuid();
+        var citedDocIds = citations.Select(c => c.DocumentId).Distinct().ToArray();
+        double? topRrfScore = citations.Count > 0 ? Math.Round(citations.Max(c => c.Score), 6) : 0.0;
+
         tenant.MonthlyTokensUsed += totalConsumed;
         _db.QueryLogs.Add(new QueryLog
         {
@@ -1009,7 +1074,11 @@ public sealed class RagService : IRagService
             TopK = request.TopK,
             TokensConsumed = totalConsumed,
             LatencyMs = latencyMs,
-            ResultCount = citationCount,
+            ResultCount = citations.Count,
+            PromptTemplateId = request.PromptTemplateId,
+            GroundingScore = groundingScore,
+            TopRrfScore = topRrfScore,
+            CitedDocumentIdsJson = citedDocIds.Length > 0 ? JsonSerializer.Serialize(citedDocIds) : null,
             CreatedAt = DateTimeOffset.UtcNow
         });
 
@@ -1019,7 +1088,7 @@ public sealed class RagService : IRagService
             "query.executed",
             "Success",
             null,
-            new { request.TopK, ResultCount = citationCount, TokensConsumed = totalConsumed, LatencyMs = latencyMs },
+            new { request.TopK, ResultCount = citations.Count, TokensConsumed = totalConsumed, LatencyMs = latencyMs, GroundingScore = groundingScore },
             cancellationToken);
 
         return queryLogId;

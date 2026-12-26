@@ -46,7 +46,8 @@ public sealed record QueryRequest(
     double Bm25Weight = 1.0,
     IReadOnlyList<string>? Tags = null,
     IReadOnlyList<Guid>? DocumentIds = null,
-    bool UseReranker = true);
+    bool UseReranker = true,
+    Guid? PromptTemplateId = null);
 
 public sealed record CitationDto(
     Guid DocumentId,

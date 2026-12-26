@@ -14,4 +14,8 @@ public interface IQueryFeedbackService
 {
     Task<QueryFeedbackDto?> SubmitFeedbackAsync(SubmitQueryFeedbackRequest request, CancellationToken ct = default);
     Task<TenantFeedbackSummaryDto> GetFeedbackSummaryAsync(CancellationToken ct = default);
+    Task<RagQualityAnalyticsDto> GetRagQualityAnalyticsAsync(
+        DateTimeOffset? from = null,
+        DateTimeOffset? to = null,
+        CancellationToken ct = default);
 }

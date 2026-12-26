@@ -133,7 +133,7 @@ public sealed class PromptTemplateService : IPromptTemplateService
         IReadOnlyList<string>? tags = DeserializeTags(template.DefaultTagsJson);
 
         return await _ragService.QueryAsync(
-            new QueryRequest(renderedQuery, topK, Tags: tags),
+            new QueryRequest(renderedQuery, topK, Tags: tags, PromptTemplateId: template.Id),
             ct);
     }
 

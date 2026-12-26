@@ -1,6 +1,8 @@
+using System.Text.Json;
 using Dapper;
 using DocIntel.Application.Abstractions;
 using DocIntel.Application.Contracts;
+using DocIntel.Application.Rag;
 using DocIntel.Domain.Entities;
 using DocIntel.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -112,6 +114,95 @@ public sealed class QueryFeedbackService : IQueryFeedbackService
         double rate = total > 0 ? Math.Round((double)positive / total * 100.0, 2) : 0.0;
 
         return new TenantFeedbackSummaryDto(_tenantContext.TenantSlug, total, positive, negative, rate);
+    }
+
+    public async Task<RagQualityAnalyticsDto> GetRagQualityAnalyticsAsync(
+        DateTimeOffset? from = null,
+        DateTimeOffset? to = null,
+        CancellationToken ct = default)
+    {
+        EnsureTenantResolved();
+
+        // All DbSets below enforce ADR-001 EF Core Global Query Filters for the active tenant.
+        var rawLogs = await _db.QueryLogs
+            .AsNoTracking()
+            .Select(q => new
+            {
+                q.Id,
+                q.QueryText,
+                q.ResultCount,
+                q.PromptTemplateId,
+                q.GroundingScore,
+                q.TopRrfScore,
+                q.CitedDocumentIdsJson,
+                q.CreatedAt
+            })
+            .ToListAsync(ct);
+
+        var filteredLogs = rawLogs
+            .Where(q => (!from.HasValue || q.CreatedAt >= from.Value) &&
+                        (!to.HasValue || q.CreatedAt <= to.Value))
+            .ToList();
+
+        var allowedQueryIds = filteredLogs.Select(q => q.Id).ToHashSet();
+
+        var rawFeedback = await _db.QueryFeedback
+            .AsNoTracking()
+            .Select(f => new { f.QueryLogId, f.Rating, f.CreatedAt })
+            .ToListAsync(ct);
+
+        var filteredFeedback = rawFeedback
+            .Where(f => allowedQueryIds.Contains(f.QueryLogId))
+            .Select(f => new FeedbackSample(f.QueryLogId, f.Rating, f.CreatedAt))
+            .ToList();
+
+        var templates = await _db.PromptTemplates
+            .AsNoTracking()
+            .Select(t => new { t.Id, t.Name })
+            .ToDictionaryAsync(t => t.Id, t => t.Name, ct);
+
+        var documents = await _db.Documents
+            .AsNoTracking()
+            .Select(d => new { d.Id, d.Title })
+            .ToDictionaryAsync(d => d.Id, d => d.Title, ct);
+
+        var samples = filteredLogs
+            .Select(q => new QueryQualitySample(
+                q.Id,
+                q.QueryText,
+                q.ResultCount,
+                q.PromptTemplateId,
+                q.GroundingScore,
+                q.TopRrfScore,
+                DeserializeDocIds(q.CitedDocumentIdsJson),
+                q.CreatedAt))
+            .ToList();
+
+        return RagQualityAnalyzer.Analyze(
+            _tenantContext.TenantSlug,
+            samples,
+            filteredFeedback,
+            templates,
+            documents,
+            from,
+            to);
+    }
+
+    private static IReadOnlyList<Guid> DeserializeDocIds(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return Array.Empty<Guid>();
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<Guid[]>(json) ?? Array.Empty<Guid>();
+        }
+        catch (JsonException)
+        {
+            return Array.Empty<Guid>();
+        }
     }
 
     private void EnsureTenantResolved()

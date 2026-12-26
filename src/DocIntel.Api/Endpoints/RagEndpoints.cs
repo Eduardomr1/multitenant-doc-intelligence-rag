@@ -583,6 +583,20 @@ public static class RagEndpoints
         .RequireScope(TenantScopes.AdminUsage)
         .WithName("GetFeedbackSummary");
 
+        group.MapGet("/analytics/rag-quality", async (
+            DateTimeOffset? from,
+            DateTimeOffset? to,
+            IQueryFeedbackService feedbackService,
+            CancellationToken ct) =>
+        {
+            var report = await feedbackService.GetRagQualityAnalyticsAsync(from, to, ct);
+            return Results.Ok(report);
+        })
+        .RequireScope(TenantScopes.AdminUsage)
+        .WithTags("RAG Quality Analytics")
+        .WithName("GetRagQualityAnalytics")
+        .Produces<RagQualityAnalyticsDto>(StatusCodes.Status200OK);
+
         return group;
     }
 

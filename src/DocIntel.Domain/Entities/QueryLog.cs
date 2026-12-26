@@ -9,5 +9,9 @@ public sealed class QueryLog : ITenantScoped
     public int TokensConsumed { get; set; }
     public double LatencyMs { get; set; }
     public int ResultCount { get; set; }
+    public Guid? PromptTemplateId { get; set; }
+    public double? GroundingScore { get; set; }
+    public double? TopRrfScore { get; set; }
+    public string? CitedDocumentIdsJson { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 }
