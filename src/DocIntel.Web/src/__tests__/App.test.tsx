@@ -55,6 +55,23 @@ vi.mock('../services/docIntelApi', async () => {
         redactedPreview: 'Contact [REDACTED:EMAIL]',
       }),
       submitFeedback: vi.fn().mockResolvedValue(undefined),
+      getRagQualityAnalytics: vi.fn().mockResolvedValue({
+        tenantSlug: 'tenant-alpha',
+        totalQueries: 0,
+        totalFeedback: 0,
+        positiveFeedback: 0,
+        negativeFeedback: 0,
+        satisfactionRatePercent: 0,
+        averageGroundingScore: 0,
+        averageTopRrfScore: 0,
+        templateMetrics: [],
+        documentMetrics: [],
+        knowledgeGaps: [],
+      }),
+      listTemplates: vi.fn().mockResolvedValue([]),
+      createTemplate: vi.fn(),
+      deleteTemplate: vi.fn(),
+      executeTemplate: vi.fn(),
     },
   };
 });

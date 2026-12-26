@@ -109,3 +109,60 @@ export interface PiiScanResponse {
   findings: { category: string; count: number }[];
   redactedPreview: string;
 }
+
+export interface TemplateQualityMetric {
+  templateId: string;
+  templateName: string;
+  executionCount: number;
+  positiveFeedback: number;
+  negativeFeedback: number;
+  satisfactionRatePercent: number;
+  averageGroundingScore: number;
+}
+
+export interface DocumentQualityMetric {
+  documentId: string;
+  title: string;
+  citationCount: number;
+  positiveFeedback: number;
+  negativeFeedback: number;
+  satisfactionRatePercent: number;
+}
+
+export interface KnowledgeGap {
+  queryText: string;
+  occurrenceCount: number;
+  negativeFeedbackCount: number;
+  averageTopRrfScore: number;
+  averageGroundingScore: number;
+  reason: string;
+  lastAskedAt: string;
+}
+
+export interface RagQualityAnalytics {
+  tenantSlug: string;
+  from?: string | null;
+  to?: string | null;
+  totalQueries: number;
+  totalFeedback: number;
+  positiveFeedback: number;
+  negativeFeedback: number;
+  satisfactionRatePercent: number;
+  averageGroundingScore: number;
+  averageTopRrfScore: number;
+  templateMetrics: TemplateQualityMetric[];
+  documentMetrics: DocumentQualityMetric[];
+  knowledgeGaps: KnowledgeGap[];
+}
+
+export interface PromptTemplate {
+  id: string;
+  name: string;
+  description?: string | null;
+  templateText: string;
+  variables: string[];
+  defaultTopK: number;
+  defaultTags?: string[] | null;
+  createdAt: string;
+  updatedAt: string;
+}

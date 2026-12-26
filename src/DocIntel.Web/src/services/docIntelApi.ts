@@ -7,7 +7,9 @@ import type {
   DocumentVersionSummary,
   PiiScanResponse,
   ProblemDetailsError,
+  PromptTemplate,
   QueryResponse,
+  RagQualityAnalytics,
   TenantAnalytics,
   TenantUsage,
 } from '../types/api';
@@ -266,6 +268,69 @@ export const docIntelApi = {
       '/api/v1/feedback',
       tenantId,
       { method: 'POST', body: JSON.stringify(payload) },
+      apiKey,
+    );
+  },
+
+  getRagQualityAnalytics(
+    tenantId: string,
+    params?: { from?: string; to?: string },
+    apiKey?: string,
+  ): Promise<RagQualityAnalytics> {
+    const query = new URLSearchParams();
+    if (params?.from) query.set('from', `${params.from}T00:00:00Z`);
+    if (params?.to) query.set('to', `${params.to}T23:59:59Z`);
+    const suffix = query.toString() ? `?${query.toString()}` : '';
+    return requestJson<RagQualityAnalytics>(
+      `/api/v1/analytics/rag-quality${suffix}`,
+      tenantId,
+      {},
+      apiKey,
+    );
+  },
+
+  listTemplates(tenantId: string, apiKey?: string): Promise<PromptTemplate[]> {
+    return requestJson<PromptTemplate[]>('/api/v1/templates', tenantId, {}, apiKey);
+  },
+
+  createTemplate(
+    tenantId: string,
+    payload: {
+      name: string;
+      templateText: string;
+      description?: string;
+      defaultTopK?: number;
+      defaultTags?: string[];
+    },
+    apiKey?: string,
+  ): Promise<PromptTemplate> {
+    return requestJson<PromptTemplate>(
+      '/api/v1/templates',
+      tenantId,
+      { method: 'POST', body: JSON.stringify(payload) },
+      apiKey,
+    );
+  },
+
+  deleteTemplate(tenantId: string, templateId: string, apiKey?: string): Promise<void> {
+    return requestJson<void>(
+      `/api/v1/templates/${templateId}`,
+      tenantId,
+      { method: 'DELETE' },
+      apiKey,
+    );
+  },
+
+  executeTemplate(
+    tenantId: string,
+    templateId: string,
+    variables: Record<string, string>,
+    apiKey?: string,
+  ): Promise<QueryResponse> {
+    return requestJson<QueryResponse>(
+      `/api/v1/templates/${templateId}/execute`,
+      tenantId,
+      { method: 'POST', body: JSON.stringify({ variables }) },
       apiKey,
     );
   },

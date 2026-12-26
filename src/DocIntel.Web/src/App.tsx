@@ -12,14 +12,24 @@ import {
   type WebhookSummary,
 } from './components/GovernancePanel';
 import { PiiScannerCard } from './components/PiiScannerCard';
+import { PromptTemplatesPanel } from './components/PromptTemplatesPanel';
 import { QueryConsole } from './components/QueryConsole';
 import { QuotaMeter } from './components/QuotaMeter';
+import { RagQualityPanel } from './components/RagQualityPanel';
 import { TenantSelector } from './components/TenantSelector';
 import { ApiError, docIntelApi } from './services/docIntelApi';
 import { streamRagQuery } from './services/sseStreamClient';
-import type { Citation, DocumentSummary, QueryResponse, TenantAnalytics, TenantUsage } from './types/api';
+import type {
+  Citation,
+  DocumentSummary,
+  PromptTemplate,
+  QueryResponse,
+  RagQualityAnalytics,
+  TenantAnalytics,
+  TenantUsage,
+} from './types/api';
 
-type WorkspaceTab = 'rag' | 'chat' | 'governance';
+type WorkspaceTab = 'rag' | 'chat' | 'quality' | 'governance';
 
 function formatApiError(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
@@ -45,6 +55,12 @@ export const App: React.FC = () => {
   const [activeSession, setActiveSession] = useState<ChatSessionDetail | null>(null);
   const [apiKeys, setApiKeys] = useState<ApiKeySummary[]>([]);
   const [webhooks, setWebhooks] = useState<WebhookSummary[]>([]);
+  const [ragQuality, setRagQuality] = useState<RagQualityAnalytics | null>(null);
+  const [templates, setTemplates] = useState<PromptTemplate[]>([]);
+  const [qualityFromDate, setQualityFromDate] = useState<string>('');
+  const [qualityToDate, setQualityToDate] = useState<string>('');
+  const [executingTemplateId, setExecutingTemplateId] = useState<string | null>(null);
+  const [templateExecutionResult, setTemplateExecutionResult] = useState<QueryResponse | null>(null);
   const [newlyCreatedRawKey, setNewlyCreatedRawKey] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -107,10 +123,32 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const refreshQualityAndTemplates = useCallback(
+    async (slug: string, key: string, from: string, to: string) => {
+      const activeKey = key.trim() || undefined;
+      try {
+        const [qualityReport, templateList] = await Promise.all([
+          docIntelApi.getRagQualityAnalytics(
+            slug,
+            { from: from || undefined, to: to || undefined },
+            activeKey,
+          ),
+          docIntelApi.listTemplates(slug, activeKey),
+        ]);
+        setRagQuality(qualityReport);
+        setTemplates(templateList);
+      } catch (err) {
+        setErrorBanner(formatApiError(err, 'Failed to load RAG quality analytics and templates.'));
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     streamAbortRef.current?.abort();
     setQueryResult(null);
     setActiveSession(null);
+    setTemplateExecutionResult(null);
     setNewlyCreatedRawKey(null);
     void refreshTenantState(tenantId, apiKey);
   }, [tenantId, apiKey, refreshTenantState]);
@@ -118,10 +156,21 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (activeTab === 'chat') {
       void refreshChatSessions(tenantId, apiKey);
+    } else if (activeTab === 'quality') {
+      void refreshQualityAndTemplates(tenantId, apiKey, qualityFromDate, qualityToDate);
     } else if (activeTab === 'governance') {
       void refreshGovernance(tenantId, apiKey);
     }
-  }, [activeTab, tenantId, apiKey, refreshChatSessions, refreshGovernance]);
+  }, [
+    activeTab,
+    tenantId,
+    apiKey,
+    qualityFromDate,
+    qualityToDate,
+    refreshChatSessions,
+    refreshQualityAndTemplates,
+    refreshGovernance,
+  ]);
 
   const handleIngest = async (payload: {
     title: string;
@@ -292,6 +341,13 @@ export const App: React.FC = () => {
         </button>
         <button
           type="button"
+          className={`tab-btn ${activeTab === 'quality' ? 'active' : ''}`}
+          onClick={() => setActiveTab('quality')}
+        >
+          Quality &amp; Templates
+        </button>
+        <button
+          type="button"
           className={`tab-btn ${activeTab === 'governance' ? 'active' : ''}`}
           onClick={() => setActiveTab('governance')}
         >
@@ -395,6 +451,56 @@ export const App: React.FC = () => {
                 setErrorBanner(formatApiError(err, 'Failed to send message.'));
               } finally {
                 setSendingChat(false);
+              }
+            }}
+          />
+        </main>
+      )}
+
+      {activeTab === 'quality' && (
+        <main className="stack">
+          <RagQualityPanel
+            analytics={ragQuality}
+            loading={loading}
+            fromDate={qualityFromDate}
+            toDate={qualityToDate}
+            onDateRangeChange={(from, to) => {
+              setQualityFromDate(from);
+              setQualityToDate(to);
+            }}
+          />
+          <PromptTemplatesPanel
+            templates={templates}
+            loading={loading}
+            executingId={executingTemplateId}
+            lastResult={templateExecutionResult}
+            onCreateTemplate={async (payload) => {
+              try {
+                await docIntelApi.createTemplate(tenantId, payload, activeKey);
+                await refreshQualityAndTemplates(tenantId, apiKey, qualityFromDate, qualityToDate);
+              } catch (err) {
+                setErrorBanner(formatApiError(err, 'Failed to create prompt template.'));
+              }
+            }}
+            onDeleteTemplate={async (templateId) => {
+              try {
+                await docIntelApi.deleteTemplate(tenantId, templateId, activeKey);
+                await refreshQualityAndTemplates(tenantId, apiKey, qualityFromDate, qualityToDate);
+              } catch (err) {
+                setErrorBanner(formatApiError(err, 'Failed to delete prompt template.'));
+              }
+            }}
+            onExecuteTemplate={async (templateId, variables) => {
+              setExecutingTemplateId(templateId);
+              setErrorBanner(null);
+              try {
+                const res = await docIntelApi.executeTemplate(tenantId, templateId, variables, activeKey);
+                setTemplateExecutionResult(res);
+                await refreshQualityAndTemplates(tenantId, apiKey, qualityFromDate, qualityToDate);
+              } catch (err) {
+                setErrorBanner(formatApiError(err, 'Failed to execute prompt template.'));
+              } finally {
+                setExecutingTemplateId(null);
               }
             }}
           />
